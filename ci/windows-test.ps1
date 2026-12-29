@@ -17,7 +17,11 @@ public static class Fg {
 }
 '@
 function Alive($n) { [bool](Get-Process -Name $n -ErrorAction SilentlyContinue) }
-function Stop-App($n) { Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+# Waits until the app is really gone: a window that is still closing must not look like one the kiosk closed.
+function Stop-App($n) {
+  Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  for ($i = 0; $i -lt 50 -and (Alive $n); $i++) { Start-Sleep -Milliseconds 200 }
+}
 function Front($n) {
   $p = Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1
   if ($p) { [void](New-Object -ComObject WScript.Shell).AppActivate($p.Id); [void][Fg]::SetForegroundWindow($p.MainWindowHandle) }
@@ -99,7 +103,7 @@ if ($null -ne $j) {
   Start-Process notepad.exe; [void](Wait-For { Alive notepad } 8); Start-Sleep 1; Front notepad
   $f = 0; 1..10 | ForEach-Object { Start-Sleep 1; if (Is-Front notepad) { $f++ } }; Stop-App notepad
   Check ($f -ge 8) 'B4 Notepad can be in front on this machine' "$f of 10 s"
-  $t = Wait-Closed notepad 150; Check ($null -ne $t -and $t -gt 0) 'B5 Notepad is closed after the teacher blocks it'
+  $t = Wait-Closed notepad 150; Check ($null -ne $t -and $t -gt 0) 'B5 Notepad is closed after the teacher blocks it' "open for $t s"
   $t = Wait-Stays notepad 150; Check ($null -ne $t) 'B6 Notepad stays open after the teacher allows it'; Stop-App notepad
   Start-Process "$other.exe"; Start-Sleep 2; Front $other; Start-Sleep 8; Result 'INFO' "B7 an app outside the list was open and in front ($other)" "$(Is-Front $other)"; Stop-App $other
   # Offline: only this Java program loses the network.
@@ -111,7 +115,7 @@ if ($null -ne $j) {
   Remove-NetFirewallRule -DisplayName kiosk-offline
   if ($off) { Check ($waiting -gt 0) 'B8 offline: the log waits on the PC' "$waiting waiting" } else { Result 'SKIP' 'B8 offline: the network could not be cut' }
   $t = Wait-For { (Spool '.json') -eq 0 } 60; Check ($null -ne $t -and (Spool '.rejected') -eq 0) 'B9 back online: the log is sent' "$t s, $(Spool '.rejected') refused"
-  $t = Wait-Closed notepad 200; Check ($null -ne $t -and $t -gt 0) 'B10 Notepad is blocked again'
+  $t = Wait-Closed notepad 200; Check ($null -ne $t -and $t -gt 0) 'B10 Notepad is blocked again' "open for $t s"
   $t = Wait-For { Count $k 'Class ended.' } 60; Check ($null -ne $t) 'B11 the kiosk sees that the teacher ended the class'
   $t = Wait-Stays notepad 40; Check ($null -ne $t) 'B12 Notepad stays open after the class'
 }
