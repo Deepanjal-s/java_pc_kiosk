@@ -1,0 +1,37 @@
+# Tests the kiosk on a real Windows machine. Lives only in this fork.
+# This repository is public, so its logs are too: secrets go to one step only, and that step prints fixed
+# PASS/FAIL lines, never the kiosk's own output. Nothing is uploaded.
+name: Windows test
+on:
+  push:
+    branches: [windows-test]
+permissions:
+  contents: read
+concurrency:
+  group: windows-test
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and run the unit tests
+        shell: pwsh
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          mvn -B -ntp clean package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test the kiosk
+        shell: pwsh
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_KIOSK_EMAIL: ${{ secrets.SUPABASE_KIOSK_EMAIL }}
+          SUPABASE_KIOSK_PASSWORD: ${{ secrets.SUPABASE_KIOSK_PASSWORD }}
+          KIOSK_PC_NAME: ${{ secrets.KIOSK_PC_NAME }}
+          T_CODE: ${{ secrets.T_CODE }}
+          T_ROLL: ${{ secrets.T_ROLL }}
+          T_NAME: ${{ secrets.T_NAME }}
+        run: ./ci/windows-test.ps1
