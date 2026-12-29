@@ -1,5 +1,6 @@
 # Runs the real kiosk against real Windows apps. Prints fixed lines only: the kiosk's own output stays in a temporary
 # file, and only the number of times a known sentence appears in it is used.
+# The teacher's side waits for each step in the database before it changes a rule.
 $ErrorActionPreference = 'Stop'
 $java = Join-Path $env:JAVA_HOME_17_X64 'bin\java.exe'
 $jar = (Resolve-Path 'target\LabControlStudentAgent-1.0.0.jar').Path
