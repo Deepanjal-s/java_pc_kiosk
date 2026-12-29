@@ -79,7 +79,7 @@ $t = Wait-Closed notepad 20; Check ($null -ne $t) 'A8 Notepad opened again is cl
 Check ($null -ne (Wait-For { (Count $k '[BLOCKED] Notepad') -gt $n } 8)) 'A9 that attempt is logged as BLOCKED'
 if ($second -ne 'msedge') { Check (Alive $second) "A10 $app2 is left alone" }
 Start-Process msedge.exe 'about:blank'; $up = Wait-For { Alive msedge } 10
-$t = Wait-For { -not (Alive msedge) } 20; Result 'INFO' 'A11 Edge closed although nobody blocked it (built into the code)' $(if ($up -and $t) { "yes, $t s" } else { 'no' })
+$t = Wait-For { -not (Alive msedge) } 20; Result 'INFO' 'A11 Edge closed although nobody blocked it (built into the code)' "opened: $($null -ne $up), closed: $($null -ne $t), BLOCKED entries: $(Count $k '[BLOCKED] Microsoft Edge')"
 $t = Wait-For { (Spool '.json') -eq 0 } 30; Check ($null -ne $t -and (Spool '.rejected') -eq 0) 'A12 the server accepted every log' "$(Spool '.rejected') refused"
 Stop-Kiosk $k; Stop-App notepad
 Start-Process notepad.exe; Start-Sleep 8; Result 'INFO' 'A13 Notepad stays open once the kiosk is ended in Task Manager' $(if (Alive notepad) { 'yes' } else { 'no' })
@@ -93,7 +93,8 @@ Send $k "join-class $env:T_CODE NO-SUCH-NUMBER $env:T_NAME"; Check ($null -ne (W
 Send $k "join-class $env:T_CODE $env:T_ROLL Somebody Else"; Check ($null -ne (Wait-For { (Count $k $no) -eq 2 } 15)) 'B2 wrong name is refused'
 Send $k "join-class $env:T_CODE $env:T_ROLL $env:T_NAME"; $j = Wait-For { Count $k 'Class joined.' } 15; Check ($null -ne $j) 'B3 the right student joins'
 if ($null -ne $j) {
-  Start-Sleep 12
+  $t = Wait-Closed notepad 40; Check ($null -ne $t -and $t -gt 0) 'B3a a new class closes Notepad before the teacher sets any rule (allow list)'
+  $t = Wait-Stays notepad 90; Check ($null -ne $t) 'B3b Notepad stays open after the teacher changes to a block list'; Stop-App notepad; Start-Sleep 5
   Start-Process notepad.exe; [void](Wait-For { Alive notepad } 8); Start-Sleep 1; Front notepad
   $f = 0; 1..10 | ForEach-Object { Start-Sleep 1; if (Is-Front notepad) { $f++ } }; Stop-App notepad
   Check ($f -ge 8) 'B4 Notepad can be in front on this machine' "$f of 10 s"
