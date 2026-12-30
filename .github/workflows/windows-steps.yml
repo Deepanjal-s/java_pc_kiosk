@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [feature/java-app-control]
+        branch: [feature/linux-app-names]
     steps:
       - uses: actions/checkout@v4
         with:
