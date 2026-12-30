@@ -95,7 +95,8 @@ if ($isAdmin) {
         -Settings $settings -Force | Out-Null
     Start-ScheduledTask -TaskName $name
 } else {
-    $startupFolder = [Environment]::GetFolderPath("Startup")
+    $startupFolder = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup"
+    New-Item -ItemType Directory -Force -Path $startupFolder | Out-Null
     $vbsPath = Join-Path $startupFolder "$name.vbs"
     Set-Content -Path $vbsPath -Encoding Unicode -Value @"
 Set WshShell = CreateObject("WScript.Shell")
