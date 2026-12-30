@@ -14,6 +14,11 @@ public final class AppControl {
         return system.startsWith("Windows") || system.equals("Linux");
     }
 
+    /** Why the time in front cannot be measured here, or null if it can. */
+    public static String timeInFrontUnavailable() {
+        return isWindows() ? null : X11Foreground.UNAVAILABLE;
+    }
+
     static boolean isWindows() {
         return System.getProperty("os.name", "").startsWith("Windows");
     }

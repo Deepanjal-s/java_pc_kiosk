@@ -308,8 +308,10 @@ purged. Verify a second teacher sees only their own class and cache.
    RPCs. Apps are found and closed on Windows and Linux. On Linux a rule such as
    `firefox.exe` also covers `firefox`. Apps that exist only on Linux have their
    own names: `gedit`, `gnome-text-editor`, `gnome-calculator` and `soffice.bin`
-   (LibreOffice). A Windows kiosk ignores these rules. On Linux an app counts as opened when it starts,
-   with an unknown duration. On other systems the kiosk reports `FAILED` for a
+   (LibreOffice). A Windows kiosk ignores these rules. On Linux the
+   time in front is measured on X11 with `xprop` (package `x11-utils`). On Wayland
+   it is not available: an app counts as opened when it starts, with an unknown
+   duration. On other systems the kiosk reports `FAILED` for a
    policy that blocks apps, and monitoring does not start.
 
 ### Centralized lab implementation status

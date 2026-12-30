@@ -71,7 +71,8 @@ public final class ManagedClass implements AutoCloseable {
         if (current == null) return "Joined. Waiting for class policy.";
         if (System.nanoTime() >= current.deadline()) return "Policy expired. Waiting for the kiosk to reconnect.";
         if (!AppControl.isSupported()) return "Class active. " + AppControl.UNAVAILABLE;
-        return "Class active. Monitoring and restrictions are running.";
+        String noTime = AppControl.timeInFrontUnavailable();
+        return "Class active. Monitoring and restrictions are running." + (noTime == null ? "" : " " + noTime);
     }
 
     public void join(String code, String roll, String name) throws IOException, InterruptedException {
@@ -222,7 +223,7 @@ public final class ManagedClass implements AutoCloseable {
         } catch (RuntimeException e) {
             System.err.println("Unable to inspect managed applications.");
         }
-        if (AppControl.isWindows()) sampleForeground(current, currentRules);
+        if (AppControl.timeInFrontUnavailable() == null) sampleForeground(current, currentRules);
         else logOpened(current, currentRules, open);
     }
 
@@ -251,7 +252,8 @@ public final class ManagedClass implements AutoCloseable {
         long now = System.currentTimeMillis();
         String process = null;
         try {
-            process = ProcessHandle.of(WindowsForeground.processId()).map(this::managedName).orElse(null);
+            process = ProcessHandle.of(AppControl.isWindows()
+                    ? WindowsForeground.processId() : X11Foreground.processId()).map(this::managedName).orElse(null);
             if (process != null && currentRules.blocked().contains(process)) process = null;
         } catch (RuntimeException | LinkageError e) {
             finishFocus(now);

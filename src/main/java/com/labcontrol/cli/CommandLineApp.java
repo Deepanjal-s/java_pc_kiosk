@@ -109,6 +109,9 @@ public class CommandLineApp {
                             System.out.println(AppControl.isSupported()
                                     ? "Class joined. Application monitoring starts after the policy is received."
                                     : "Class joined. " + AppControl.UNAVAILABLE);
+                            if (AppControl.isSupported() && AppControl.timeInFrontUnavailable() != null) {
+                                System.out.println(AppControl.timeInFrontUnavailable());
+                            }
                         } catch (java.io.IOException e) {
                             System.err.println(e.getMessage());
                         } catch (InterruptedException e) {
