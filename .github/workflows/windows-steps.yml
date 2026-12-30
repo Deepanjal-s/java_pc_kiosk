@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [feature/honest-app-status]
+        branch: [feature/java-app-control]
     steps:
       - uses: actions/checkout@v4
         with:
