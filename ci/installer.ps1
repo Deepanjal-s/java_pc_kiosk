@@ -49,7 +49,7 @@ Push-Location C:\repo; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File
 $pw = [guid]::NewGuid().ToString() + 'aA1!'; $sec = ConvertTo-SecureString $pw -AsPlainText -Force; New-LocalUser kstudent -Password $sec | Out-Null; Add-LocalGroupMember -SID S-1-5-32-545 -Member kstudent
 $cred = [pscredential]::new("$env:COMPUTERNAME\kstudent", $sec); New-Item -ItemType Directory C:\kout | Out-Null; icacls C:\kout /grant 'kstudent:(OI)(CI)M' | Out-Null
 @"
-`$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData'); `$env:APPDATA = [Environment]::GetFolderPath('ApplicationData'); `$env:TEMP = "`$env:LOCALAPPDATA\Temp"; `$env:TMP = `$env:TEMP
+`$u = (Get-CimInstance Win32_UserProfile | Where-Object SID -eq ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)).LocalPath; if (-not `$u) { `$u = 'C:\Users\kstudent' }; `$env:USERPROFILE = `$u; `$env:LOCALAPPDATA = "`$u\AppData\Local"; `$env:APPDATA = "`$u\AppData\Roaming"; `$env:TEMP = "`$env:LOCALAPPDATA\Temp"; `$env:TMP = `$env:TEMP
 `$d = "`$env:LOCALAPPDATA\$n"; New-Item -ItemType Directory -Force "`$d\pending" | Out-Null; 'x' | Set-Content "`$d\pending\event.json"
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$src\scripts\install-windows-service.ps1' *> C:\kout\log.txt
 "exit `$LASTEXITCODE; pending `$(Test-Path "`$d\pending\event.json"); exe `$(Test-Path "`$d\$n.exe"); running `$([bool](Get-Process $n -ErrorAction SilentlyContinue)); vbs `$(Test-Path "`$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\$n.vbs")" | Set-Content C:\kout\r.txt
