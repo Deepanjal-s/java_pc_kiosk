@@ -37,11 +37,9 @@ public class RunningAppsTest extends TestCase {
         assertFalse(ProcessMonitor.isBlocked(policy, "msedge.exe", true));
     }
 
-    public void testWindowsOwnAccounts() {
-        assertTrue(RunningApps.isSystemAccount("NT AUTHORITY\\SYSTEM"));
-        assertTrue(RunningApps.isSystemAccount("NT AUTHORITY\\LOCAL SERVICE"));
-        assertFalse(RunningApps.isSystemAccount("LAB-PC\\student"));
-        assertFalse(RunningApps.isSystemAccount(""));
+    public void testAPersonsProgramIsNotAWindowsService() {
+        if (!AppControl.isWindows()) return;
+        assertFalse(WindowsSession.isService(ProcessHandle.current()));
     }
 
     /** Starts a copy of a harmless system program under its own name, then finds and closes only that. */
