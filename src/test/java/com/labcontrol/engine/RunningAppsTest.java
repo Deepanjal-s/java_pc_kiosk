@@ -27,6 +27,23 @@ public class RunningAppsTest extends TestCase {
         assertFalse(ProcessMonitor.isBlocked(policy, "gedit-helper", false));
     }
 
+    public void testWindowsBlocksOnlyTheListedNames() {
+        Policy policy = new Policy();
+        policy.blockedApps = List.of("Notepad++.exe", "firefox", " calc.exe ", "");
+        assertTrue(ProcessMonitor.isBlocked(policy, "notepad++.exe", true));
+        assertTrue(ProcessMonitor.isBlocked(policy, "firefox.exe", true));
+        assertTrue(ProcessMonitor.isBlocked(policy, "calc.exe", true));
+        assertFalse(ProcessMonitor.isBlocked(policy, "notepad.exe", true));
+        assertFalse(ProcessMonitor.isBlocked(policy, "msedge.exe", true));
+    }
+
+    public void testWindowsOwnAccounts() {
+        assertTrue(RunningApps.isSystemAccount("NT AUTHORITY\\SYSTEM"));
+        assertTrue(RunningApps.isSystemAccount("NT AUTHORITY\\LOCAL SERVICE"));
+        assertFalse(RunningApps.isSystemAccount("LAB-PC\\student"));
+        assertFalse(RunningApps.isSystemAccount(""));
+    }
+
     /** Starts a copy of a harmless system program under its own name, then finds and closes only that. */
     public void testFindsAndClosesARealProgram() throws Exception {
         boolean windows = AppControl.isWindows();

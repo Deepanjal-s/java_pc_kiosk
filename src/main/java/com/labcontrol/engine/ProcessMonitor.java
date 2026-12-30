@@ -6,6 +6,7 @@ import com.labcontrol.service.SupabaseService;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -46,8 +47,8 @@ public class ProcessMonitor {
         if (!windows) {
             return policy.blockedApps.stream().map(app -> RunningApps.name(app, false)).anyMatch(processName::equals);
         }
-        return policy.blockedApps.stream()
-                .anyMatch(app -> processName.contains(app.toLowerCase()) || app.toLowerCase().contains(processName.replace(".exe", "")));
+        return policy.blockedApps.stream().map(app -> app.strip().toLowerCase(Locale.ROOT))
+                .anyMatch(app -> processName.equals(app) || processName.equals(app + ".exe"));
     }
 
     Thread watch(Policy policy) {
@@ -66,7 +67,7 @@ public class ProcessMonitor {
                             String processName = app.getKey();
                             boolean blocked = !UsageMonitor.isIgnoredProcess(processName)
                                     && isBlocked(policy, processName, AppControl.isWindows());
-                            if (!blocked && !RunningApps.isLogged(processName)) continue;
+                            if (!blocked && !RunningApps.isLogged(processName, app.getValue())) continue;
                             if (!previousProcesses.contains(processName)) {
                                 String appName = UsageMonitor.getFriendlyAppName(processName);
                                 String action = blocked ? "BLOCKED" : "OPENED";
