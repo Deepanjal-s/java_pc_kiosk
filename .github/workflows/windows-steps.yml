@@ -1,17 +1,17 @@
-# Tests class rules for VS Code, before and after the fix. Lives only in this fork, uses no secrets.
-name: VS Code in a class
+# Tests Store apps in front, before and after the fix. Lives only in this fork, uses no secrets.
+name: Store apps in front
 on:
   push:
     branches: [ci-linux-steps]
 permissions:
   contents: read
 jobs:
-  code:
+  store:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
-        ref: [1f1560a74bd74eb4df71f6afa26851fa89c0d122, feature/block-vscode-in-class]
+        os: [windows-latest, windows-11-arm]
+        ref: [1f1560a74bd74eb4df71f6afa26851fa89c0d122, feature/log-store-apps-in-front]
     name: ${{ matrix.os }} ${{ matrix.ref }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -24,20 +24,16 @@ jobs:
           persist-credentials: false
           ref: ${{ matrix.ref }}
           path: kiosk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: 17
       - name: Test and build
         shell: pwsh
         working-directory: kiosk
         run: |
-          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
-          mvn -B -ntp "-Dstyle.color=never" "-Dmaven.test.failure.ignore=true" package | Select-String 'Tests run:|ERROR|BUILD' | ForEach-Object { "$_" }
-          if ($IsLinux) { "SLEEP | $((Get-Content /etc/os-release | Select-String PRETTY)) | $(readlink -f /bin/sleep)"; cp (readlink -f /bin/sleep) /tmp/kiosktestapp; "SLEEP | copy says: $(/tmp/kiosktestapp 1 2>&1 | Select-Object -First 1) exit $LASTEXITCODE" }
+          mvn -B -ntp "-Dstyle.color=never" package | Select-String 'Tests run:|ERROR|BUILD' | ForEach-Object { "$_" }
           if (-not (Test-Path target/LabControlStudentAgent-1.0.0.jar)) { exit 1 }
-      - name: VS Code on Windows
-        if: runner.os == 'Windows'
+      - name: Store apps
         shell: pwsh
-        run: ./ci/vscode.ps1 kiosk/target/LabControlStudentAgent-1.0.0.jar
-      - name: VS Code on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get install -y -qq x11-utils xvfb >/dev/null 2>&1 || true
-          xvfb-run -a pwsh ./ci/vscode.ps1 kiosk/target/LabControlStudentAgent-1.0.0.jar
+        run: ./ci/store.ps1 kiosk/target/LabControlStudentAgent-1.0.0.jar
