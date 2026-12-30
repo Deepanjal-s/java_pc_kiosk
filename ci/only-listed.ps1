@@ -25,8 +25,6 @@ Run 'empty' '{"mode":"LOCKED","blockedApps":[],"blockedSites":[]}' {
   Edge; As-System sysprobe; As-System bothprobe; Start-Process "$bin\userprobe.exe"; Start-Process "$bin\bothprobe.exe"; Start-Sleep 9
   Check (Alive msedge) 'empty list: Edge stays open'
   Check ((Alive sysprobe) -and (Alive userprobe)) 'both test programs run'
-  & $java "$PSScriptRoot\Owners.java" | Select-String 'probe|svchost|msedge' | Select-Object -First 14 | ForEach-Object { Write-Host $_ }
-  Get-Process sysprobe, userprobe, bothprobe, explorer, svchost, java -ErrorAction SilentlyContinue | Group-Object Name, SessionId | ForEach-Object { Write-Host "SESSION | $($_.Name)" }; Write-Host "SESSION | me $((Get-Process -Id $PID).SessionId)"
 }
 Close-Edge
 Check ($text -notmatch '\[BLOCKED\]') 'empty list: nothing is logged as blocked'
