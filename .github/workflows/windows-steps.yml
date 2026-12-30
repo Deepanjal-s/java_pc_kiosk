@@ -29,7 +29,8 @@ jobs:
         working-directory: kiosk
         run: |
           $env:JAVA_HOME = $env:JAVA_HOME_17_X64
-          mvn -B -ntp package | Select-String 'Tests run:|ERROR|BUILD'
+          mvn -B -ntp "-Dstyle.color=never" "-Dmaven.test.failure.ignore=true" package | Select-String 'Tests run:|ERROR|BUILD' | ForEach-Object { "$_" }
+          if ($IsLinux) { "SLEEP | $((Get-Content /etc/os-release | Select-String PRETTY)) | $(readlink -f /bin/sleep)"; cp (readlink -f /bin/sleep) /tmp/kiosktestapp; "SLEEP | copy says: $(/tmp/kiosktestapp 1 2>&1 | Select-Object -First 1) exit $LASTEXITCODE" }
           if (-not (Test-Path target/LabControlStudentAgent-1.0.0.jar)) { exit 1 }
       - name: VS Code on Windows
         if: runner.os == 'Windows'

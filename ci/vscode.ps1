@@ -9,7 +9,7 @@ function Codes { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_
 function Open-Code { $o = @('--user-data-dir', "$dir/user", '--extensions-dir', "$dir/ext", '--skip-welcome', '--disable-workspace-trust'); if (-not $IsWindows) { $o += '--no-sandbox', '--disable-gpu' }; Start-Process $code -ArgumentList $o -RedirectStandardOutput "$dir/c1" -RedirectStandardError "$dir/c2"; for ($i = 0; $i -lt 60 -and (Codes).Count -lt 3; $i++) { Start-Sleep -Milliseconds 250 } }
 function Closed($s) { $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt $s) { if (-not (Codes)) { return [math]::Round($w.Elapsed.TotalSeconds, 1) }; Start-Sleep -Milliseconds 200 }; $null }
 $script:v = 0
-function Rule($mode, $names) { $script:v++; "{`"active`":true,`"version`":$v,`"lease_seconds`":60,`"mode`":`"$mode`",`"blocked`":[$(($names | ForEach-Object { "`"$_`"" }) -join ',')]}" | Set-Content -NoNewline "$dir/rule.json" }
+function Rule($mode, $names) { $script:v++; $rule = @{ active = $true; version = $script:v; lease_seconds = 60; mode = $mode; blocked = @($names) }; ConvertTo-Json -Compress $rule | Set-Content -NoNewline "$dir/rule.json" }
 function Status { for ($i = 0; $i -lt 100; $i++) { $m = [regex]::Matches((Get-Content "$dir/requests.txt" -Raw), 'kiosk_heartbeat (\{.*\})') | ForEach-Object { $_.Groups[1].Value | ConvertFrom-Json } | Where-Object p_applied -eq $v | Select-Object -Last 1; if ($m) { return $m.p_status }; Start-Sleep -Milliseconds 250 }; 'none' }
 & "$bin/keytool" -genkeypair -alias k -keyalg RSA -storetype PKCS12 -keystore "$dir/key.p12" -storepass changeit -dname CN=localhost -ext san=dns:localhost 2>&1 | Out-Null
 Rule 'BLOCKLIST' @()
