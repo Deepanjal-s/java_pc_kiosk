@@ -49,6 +49,6 @@ final class RunningApps {
     /** Linux runs many small helpers, so only known apps are written down there. */
     static boolean isLogged(String name) {
         return AppControl.isWindows() ? name.endsWith(".exe") && !UsageMonitor.isIgnoredProcess(name)
-                : ManagedClass.MANAGED.contains(name);
+                : ManagedClass.managed(false).contains(name);
     }
 }

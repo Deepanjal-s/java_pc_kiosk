@@ -13,6 +13,8 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public final class ManagedClass implements AutoCloseable {
     // Class policies only affect tested application names in this inventory.
@@ -21,6 +23,10 @@ public final class ManagedClass implements AutoCloseable {
             "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
             "winword.exe", "excel.exe", "powerpnt.exe", "vlc.exe", "code.exe",
             "teams.exe", "zoom.exe", "discord.exe", "spotify.exe", "blender.exe");
+    // Apps that exist only on Linux keep their Linux name. The others share the Windows name.
+    static final Set<String> LINUX_ONLY = Set.of("gedit", "gnome-text-editor", "gnome-calculator", "soffice.bin");
+    private static final Set<String> MANAGED_ON_LINUX = Stream.concat(MANAGED.stream(), LINUX_ONLY.stream())
+            .collect(Collectors.toUnmodifiableSet());
 
     private record Student(String id, String classCode, String roll, String name) {}
     private record Rules(long version, long deadline, Set<String> blocked, String status) {}
@@ -108,17 +114,7 @@ public final class ManagedClass implements AutoCloseable {
                 Set<String> blocked = new HashSet<>();
                 String status = "APPLIED";
                 if (response.path("blocked").isArray()) {
-                    boolean allowlist = response.path("mode").asText().equals("ALLOWLIST");
-                    if (allowlist) {
-                        blocked.addAll(MANAGED);
-                        blocked.remove("code.exe");
-                    }
-                    for (JsonNode process : response.path("blocked")) {
-                        if (!MANAGED.contains(process.asText())) status = "FAILED";
-                        else if (allowlist) blocked.remove(process.asText());
-                        else if ("code.exe".equals(process.asText())) status = "FAILED";
-                        else blocked.add(process.asText());
-                    }
+                    status = applyRules(response, AppControl.isWindows(), blocked);
                 } else if (previous != null) {
                     blocked.addAll(previous.blocked());
                     status = previous.status();
@@ -145,6 +141,28 @@ public final class ManagedClass implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /** Adds the apps to close on this system and returns the status. A rule for the other system's apps is no failure. */
+    static String applyRules(JsonNode response, boolean windows, Set<String> blocked) {
+        String status = "APPLIED";
+        boolean allowlist = response.path("mode").asText().equals("ALLOWLIST");
+        if (allowlist) {
+            blocked.addAll(managed(windows));
+            blocked.remove("code.exe");
+        }
+        for (JsonNode process : response.path("blocked")) {
+            String name = process.asText();
+            if (!MANAGED.contains(name) && !LINUX_ONLY.contains(name)) status = "FAILED";
+            else if (allowlist) blocked.remove(name);
+            else if ("code.exe".equals(name)) status = "FAILED";
+            else if (managed(windows).contains(name)) blocked.add(name);
+        }
+        return status;
+    }
+
+    static Set<String> managed(boolean windows) {
+        return windows ? MANAGED : MANAGED_ON_LINUX;
     }
 
     private synchronized Map<String, ?> browserPolicy() {
@@ -225,7 +243,7 @@ public final class ManagedClass implements AutoCloseable {
     private String managedName(ProcessHandle process) {
         var metadata = process.info();
         if (!user.equalsIgnoreCase(metadata.user().orElse("")) || metadata.command().isEmpty()) return null;
-        return RunningApps.name(process).filter(MANAGED::contains).orElse(null);
+        return RunningApps.name(process).filter(managed(AppControl.isWindows())::contains).orElse(null);
     }
 
     private synchronized void sampleForeground(Student current, Rules currentRules) {
