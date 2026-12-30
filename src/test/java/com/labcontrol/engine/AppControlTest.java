@@ -6,13 +6,15 @@ import junit.framework.TestCase;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class AppControlTest extends TestCase {
 
     public void testOnlySystemsWhereAppsCanBeClosedAreSupported() {
         assertTrue(AppControl.isSupported("Windows 11"));
-        assertFalse(AppControl.isSupported("Linux"));
+        assertTrue(AppControl.isSupported("Linux"));
         assertFalse(AppControl.isSupported("Mac OS X"));
         assertFalse(AppControl.isSupported(""));
     }
@@ -28,7 +30,7 @@ public class AppControlTest extends TestCase {
         AtomicInteger rounds = new AtomicInteger();
         ProcessMonitor monitor = new ProcessMonitor("PC", null) {
             @Override
-            Process listProcesses() throws IOException {
+            Map<String, List<ProcessHandle>> listApps() throws IOException {
                 rounds.incrementAndGet();
                 throw new IOException("no process list");
             }

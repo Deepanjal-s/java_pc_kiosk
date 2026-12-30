@@ -305,8 +305,10 @@ purged. Verify a second teacher sees only their own class and cache.
 6. End the class from the dashboard. Connected clients remove its restrictions
    at the next heartbeat. Offline clients stop applying the last class policy
    when its two-minute lease expires. The POSIX client can exercise class
-   RPCs, while process enforcement is Windows-only. On other systems the kiosk
-   reports `FAILED` for a policy that blocks apps, and monitoring does not start.
+   RPCs. Apps are found and closed on Windows and Linux. On Linux a rule such as
+   `firefox.exe` also covers `firefox`, and an app counts as opened when it starts,
+   with an unknown duration. On other systems the kiosk reports `FAILED` for a
+   policy that blocks apps, and monitoring does not start.
 
 ### Centralized lab implementation status
 

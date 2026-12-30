@@ -11,7 +11,11 @@ public final class AppControl {
     }
 
     static boolean isSupported(String system) {
-        return system.startsWith("Windows");
+        return system.startsWith("Windows") || system.equals("Linux");
+    }
+
+    static boolean isWindows() {
+        return System.getProperty("os.name", "").startsWith("Windows");
     }
 
     /** A policy that needs apps to be closed has failed if this system cannot close them. */
