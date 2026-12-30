@@ -35,6 +35,10 @@ public class UsageMonitor {
     private static final Map<String, String> APP_NAME_MAP = new HashMap<>();
 
     static {
+        APP_NAME_MAP.put("gedit", "gedit");
+        APP_NAME_MAP.put("gnome-text-editor", "Text Editor");
+        APP_NAME_MAP.put("gnome-calculator", "Calculator");
+        APP_NAME_MAP.put("soffice.bin", "LibreOffice");
         APP_NAME_MAP.put("notepad.exe", "Notepad");
         APP_NAME_MAP.put("chrome.exe", "Google Chrome");
         APP_NAME_MAP.put("msedge.exe", "Microsoft Edge");
