@@ -3,10 +3,10 @@ package com.labcontrol.engine;
 import com.labcontrol.model.Policy;
 import com.labcontrol.service.SupabaseService;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -38,8 +38,16 @@ public class ProcessMonitor {
         return true;
     }
 
-    Process listProcesses() throws IOException {
-        return Runtime.getRuntime().exec("tasklist");
+    Map<String, List<ProcessHandle>> listApps() throws IOException {
+        return RunningApps.list();
+    }
+
+    static boolean isBlocked(Policy policy, String processName, boolean windows) {
+        if (!windows) {
+            return policy.blockedApps.stream().map(app -> RunningApps.name(app, false)).anyMatch(processName::equals);
+        }
+        return policy.blockedApps.stream()
+                .anyMatch(app -> processName.contains(app.toLowerCase()) || app.toLowerCase().contains(processName.replace(".exe", "")));
     }
 
     Thread watch(Policy policy) {
@@ -51,52 +59,26 @@ public class ProcessMonitor {
 
             while (true) {
                 try {
-                    Set<String> currentProcesses = new HashSet<>();
-                    Process process = listProcesses();
-
-                    try (BufferedReader reader = new BufferedReader(
-                            new InputStreamReader(process.getInputStream())
-                    )) {
-                        String line;
-                        while ((line = reader.readLine()) != null) {
-                            String lowerLine = line.toLowerCase();
-                            if (!lowerLine.contains(".exe")) continue;
-                            String processName = line.split("\\s+")[0].toLowerCase();
-                            currentProcesses.add(processName);
-                        }
-                    }
-
-                    if (!isBaselineEstablished) {
-                        previousProcesses.addAll(currentProcesses);
-                        isBaselineEstablished = true;
-                    } else {
-                        for (String processName : currentProcesses) {
-                            if (UsageMonitor.isIgnoredProcess(processName)) {
-                                continue;
-                            }
+                    Map<String, List<ProcessHandle>> apps = listApps();
+                    String notClosed = null;
+                    if (isBaselineEstablished) {
+                        for (var app : apps.entrySet()) {
+                            String processName = app.getKey();
+                            boolean blocked = !UsageMonitor.isIgnoredProcess(processName)
+                                    && isBlocked(policy, processName, AppControl.isWindows());
+                            if (!blocked && !RunningApps.isLogged(processName)) continue;
                             if (!previousProcesses.contains(processName)) {
                                 String appName = UsageMonitor.getFriendlyAppName(processName);
-                                boolean isBlocked = policy.blockedApps.stream()
-                                        .anyMatch(app -> processName.contains(app.toLowerCase()) || app.toLowerCase().contains(processName.replace(".exe", "")));
-
-                                if (isBlocked) {
-                                    System.out.println("[BLOCKED] " + appName + " (" + processName + ") on " + pcName);
-                                    supabaseService.logActivity(pcName, appName, processName, "BLOCKED");
-                                    Runtime.getRuntime().exec("taskkill /F /IM " + processName);
-                                } else {
-                                    System.out.println("[OPENED] " + appName + " (" + processName + ") on " + pcName);
-                                    supabaseService.logActivity(pcName, appName, processName, "OPENED");
-                                }
-                            } else {
-                                boolean isBlocked = policy.blockedApps.stream()
-                                        .anyMatch(app -> processName.contains(app.toLowerCase()) || app.toLowerCase().contains(processName.replace(".exe", "")));
-                                if (isBlocked) {
-                                    Runtime.getRuntime().exec("taskkill /F /IM " + processName);
-                                }
+                                String action = blocked ? "BLOCKED" : "OPENED";
+                                System.out.println("[" + action + "] " + appName + " (" + processName + ") on " + pcName);
+                                supabaseService.logActivity(pcName, appName, processName, action);
                             }
+                            if (blocked && !RunningApps.close(app.getValue())) notClosed = processName;
                         }
-                        previousProcesses = currentProcesses;
                     }
+                    isBaselineEstablished = true;
+                    previousProcesses = new HashSet<>(apps.keySet());
+                    if (notClosed != null) throw new IOException("Could not close " + notClosed);
                     lastError = null;
                 } catch (Exception e) {
                     // The same error is printed once, not every round.

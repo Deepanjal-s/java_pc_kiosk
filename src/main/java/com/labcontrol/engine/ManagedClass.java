@@ -4,12 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.labcontrol.service.SupabaseService;
 
 import java.io.IOException;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
@@ -18,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class ManagedClass implements AutoCloseable {
     // Class policies only affect tested application names in this inventory.
-    private static final Set<String> MANAGED = Set.of(
+    static final Set<String> MANAGED = Set.of(
             "notepad.exe", "calc.exe", "calculatorapp.exe", "mspaint.exe",
             "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
             "winword.exe", "excel.exe", "powerpnt.exe", "vlc.exe", "code.exe",
@@ -37,6 +35,8 @@ public final class ManagedClass implements AutoCloseable {
     private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Kolkata");
     private record Focus(Student student, String process, long startedAt, long lastSample) {}
     private Focus focus;
+    private Student openFor;
+    private Set<String> opened = Set.of();
     private BrowserBridge browser;
     private JsonNode websites;
     private long websiteVersion = -1;
@@ -177,11 +177,16 @@ public final class ManagedClass implements AutoCloseable {
             return;
         }
         Set<String> blockedLogged = new HashSet<>();
+        Set<String> open = new HashSet<>();
         try (var processes = ProcessHandle.allProcesses()) {
             processes.forEach(process -> {
                 if (student != current || rules != currentRules || System.nanoTime() >= currentRules.deadline()) return;
                 String name = managedName(process);
-                if (name == null || !currentRules.blocked().contains(name)) return;
+                if (name == null) return;
+                if (!currentRules.blocked().contains(name)) {
+                    open.add(name);
+                    return;
+                }
                 String app = UsageMonitor.getFriendlyAppName(name);
                 synchronized (this) {
                     if (student != current || rules != currentRules || System.nanoTime() >= currentRules.deadline()) return;
@@ -199,14 +204,28 @@ public final class ManagedClass implements AutoCloseable {
         } catch (RuntimeException e) {
             System.err.println("Unable to inspect managed applications.");
         }
-        sampleForeground(current, currentRules);
+        if (AppControl.isWindows()) sampleForeground(current, currentRules);
+        else logOpened(current, currentRules, open);
+    }
+
+    /** Without the window in front, an app counts as opened when it starts. Its time stays unknown. */
+    private synchronized void logOpened(Student current, Rules currentRules, Set<String> open) {
+        if (student != current || rules != currentRules) return;
+        if (openFor != current) opened = Set.of();
+        for (String process : open) {
+            if (opened.contains(process)) continue;
+            String app = UsageMonitor.getFriendlyAppName(process);
+            service.logClassActivity(pc, app, process, "OPENED", current.classCode(), current.roll(), current.id());
+            service.addClassUsage(current.classCode(), app, process, current.name(), current.roll(), current.id());
+        }
+        openFor = current;
+        opened = open;
     }
 
     private String managedName(ProcessHandle process) {
         var metadata = process.info();
         if (!user.equalsIgnoreCase(metadata.user().orElse("")) || metadata.command().isEmpty()) return null;
-        String name = Path.of(metadata.command().orElseThrow()).getFileName().toString().toLowerCase(Locale.ROOT);
-        return MANAGED.contains(name) ? name : null;
+        return RunningApps.name(process).filter(MANAGED::contains).orElse(null);
     }
 
     private synchronized void sampleForeground(Student current, Rules currentRules) {

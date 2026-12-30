@@ -2,8 +2,6 @@ package com.labcontrol.engine;
 
 import com.labcontrol.service.SupabaseService;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -175,26 +173,8 @@ public class UsageMonitor {
     }
 
     private Set<String> getRunningProcesses() {
-        Set<String> processes = new HashSet<>();
-        try {
-            Process process = Runtime.getRuntime().exec("tasklist");
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    String lowerLine = line.toLowerCase();
-                    if (!lowerLine.contains(".exe")) continue;
-                    
-                    String trimmed = line.trim();
-                    int exeIdx = trimmed.toLowerCase().indexOf(".exe");
-                    if (exeIdx != -1) {
-                        String processName = trimmed.substring(0, exeIdx + 4).toLowerCase();
-                        processes.add(processName);
-                    }
-                }
-            }
-        } catch (Exception e) {
-            System.err.println("Error reading process list from tasklist: " + e.getMessage());
-        }
+        Set<String> processes = new HashSet<>(RunningApps.list().keySet());
+        processes.removeIf(name -> !RunningApps.isLogged(name));
         return processes;
     }
 }
