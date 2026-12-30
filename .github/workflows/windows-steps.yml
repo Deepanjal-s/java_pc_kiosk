@@ -1,14 +1,18 @@
-# Builds the Windows package and tests the installer. Lives only in this fork, uses no secrets.
-name: Windows installer
+# Tests PC mode with real Windows apps, before and after the fix. Lives only in this fork, uses no secrets.
+name: Windows PC mode
 on:
   push:
     branches: [ci-linux-steps]
 permissions:
   contents: read
 jobs:
-  kit:
+  pc:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [1f1560a74bd74eb4df71f6afa26851fa89c0d122, feature/pc-mode-only-listed-apps]
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,19 +20,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: feature/windows-installer-fixes
+          ref: ${{ matrix.ref }}
           path: kiosk
-      - name: Build, test and package
+      - name: Test and build
         shell: pwsh
         working-directory: kiosk
         run: |
           $env:JAVA_HOME = $env:JAVA_HOME_17_X64
           $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
-          ./scripts/build-windows-installer.ps1
+          mvn -B -q package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem target\surefire-reports\*.txt | Get-Content | Select-String 'Tests run'
+      - name: Only listed apps
+        shell: pwsh
+        run: ./ci/only-listed.ps1 kiosk\target\LabControlStudentAgent-1.0.0.jar
       - name: PC mode with real apps
+        if: always()
         shell: pwsh
         run: ./ci/pc-mode.ps1 kiosk\target\LabControlStudentAgent-1.0.0.jar
-      - name: Installer
-        shell: pwsh
-        run: ./ci/installer.ps1 kiosk\dist\windows\LabControlStudentAgent-Windows-1.0.0.zip
