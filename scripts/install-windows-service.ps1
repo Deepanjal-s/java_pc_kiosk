@@ -28,6 +28,10 @@ if ($isAdmin) {
     Write-Host "Target location: $installDir (this account only)" -ForegroundColor Yellow
 }
 $exePath = Join-Path $installDir "$name.exe"
+$startup = "Microsoft\Windows\Start Menu\Programs\Startup"
+if (-not $isAdmin -and (Test-Path (Join-Path $env:ProgramFiles "$name\$name.exe"))) {
+    throw "The kiosk is already installed for all accounts on this PC. Run this as administrator to update it."
+}
 
 # 2. Copy the new files next to the old ones first, so a failed copy changes nothing
 Write-Host "[1/4] Copying program files..." -ForegroundColor Yellow
@@ -64,6 +68,7 @@ try {
     foreach ($item in $added) { Remove-Item -Recurse -Force (Join-Path $installDir $item) }
     foreach ($item in $moved) { [IO.Directory]::Move((Join-Path $oldDir $item), (Join-Path $installDir $item)) }
     if ($isAdmin) { Start-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue }
+    elseif (Test-Path $exePath) { Start-Process -FilePath $exePath -WorkingDirectory $installDir -WindowStyle Hidden }
     throw "The program files could not be replaced, the old ones were put back. $reason"
 }
 foreach ($dir in $newDir, $oldDir) { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
@@ -93,9 +98,12 @@ if ($isAdmin) {
         -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances Parallel
     Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal `
         -Settings $settings -Force | Out-Null
+    # An older installation for one account would start a second kiosk there.
+    Get-ChildItem -Path (Join-Path (Split-Path $env:PUBLIC) "*\AppData\Roaming\$startup\$name.vbs") -Force -ErrorAction SilentlyContinue |
+        Remove-Item -Force
     Start-ScheduledTask -TaskName $name
 } else {
-    $startupFolder = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup"
+    $startupFolder = Join-Path $env:APPDATA $startup
     New-Item -ItemType Directory -Force -Path $startupFolder | Out-Null
     $vbsPath = Join-Path $startupFolder "$name.vbs"
     Set-Content -Path $vbsPath -Encoding Unicode -Value @"
@@ -116,8 +124,11 @@ if (-not $running) {
     throw "The files are installed in $installDir, but the kiosk did not start. Check the task $name in Task Scheduler."
 }
 
+try { $blocked = (Get-Content -Raw $policyFile | ConvertFrom-Json).blockedApps -join ', ' }
+catch { $blocked = "policy.json cannot be read, please check it" }
 Write-Host "=========================================================" -ForegroundColor Cyan
 Write-Host " Installation Completed Successfully!                     " -ForegroundColor Cyan
 Write-Host " Student Agent is now running in the background.         " -ForegroundColor Cyan
-Write-Host " Microsoft Edge (msedge.exe) is blocked automatically.   " -ForegroundColor Cyan
+Write-Host " Blocked by policy.json: $blocked" -ForegroundColor Cyan
+if ($isAdmin) { Write-Host " Other people who are signed in: sign out and in again." -ForegroundColor Cyan }
 Write-Host "=========================================================" -ForegroundColor Cyan
