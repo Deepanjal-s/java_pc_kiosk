@@ -1,5 +1,5 @@
-# Tests the class setting, before and after. Lives only in this fork, uses no secrets.
-name: Class setting
+# Tests the setup scripts of the workshop kit. Lives only in this fork, uses no secrets.
+name: Workshop kit
 on:
   push:
     branches: [ci-linux-steps]
@@ -7,16 +7,8 @@ permissions:
   contents: read
 jobs:
   win:
-    strategy:
-      fail-fast: false
-      matrix:
-        # develop cannot be installed from its ZIP, so "before" is the branch that fixes only that.
-        ref: [feature/windows-installer-fixes, feature/class-app-setting]
-    name: ${{ matrix.ref }}
     runs-on: windows-latest
     timeout-minutes: 15
-    # Without the change Edge is closed, so checks fail. That must not turn the run red.
-    continue-on-error: ${{ matrix.ref != 'feature/class-app-setting' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,9 +16,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.ref }}
+          ref: 4d341b2f1c294ff41c2030a45ebe700646665017
           path: kiosk
-      - name: Build, test and package
+      - name: Build
         shell: pwsh
         working-directory: kiosk
         run: |
@@ -34,6 +26,6 @@ jobs:
           $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
           ./scripts/build-windows-installer.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Class setting
+      - name: Kit
         shell: pwsh
-        run: ./ci/class-setting.ps1 kiosk\dist\windows\LabControlStudentAgent-Windows-1.0.0.zip kiosk\target\LabControlStudentAgent-1.0.0.jar
+        run: ./ci/kit.ps1 kiosk\dist\windows\LabControlStudentAgent-Windows-1.0.0.zip kiosk\browser-extension
