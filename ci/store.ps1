@@ -24,7 +24,7 @@ $w = [Diagnostics.Stopwatch]::StartNew(); $seen = $null; Start-Process calc.exe
 while ($w.Elapsed.TotalSeconds -lt 30) { $f = Front; if ($f -ne $last) { Write-Host "`nFRONT | $([math]::Round($w.Elapsed.TotalSeconds, 1)) s | $f"; $last = $f }; if ($f -eq 'CalculatorApp.exe' -and -not $seen) { $seen = $w.Elapsed.TotalSeconds } }
 Start-Process charmap.exe; Start-Sleep 1; $until = $w.Elapsed.TotalSeconds; $real = $until - $seen; Start-Sleep 8
 $ev = @((Sent) -split "`n" | Where-Object { $_ -match 'record_kiosk_events' -and $_ -match 'calculatorapp\.exe' }); $ev | ForEach-Object { Write-Host "SENT | $_" }
-$opened = @($ev -match 'OPENED').Count; Check ($opened -eq 1) 'OPENED is logged once for Calculator' "$opened rows"
+$opened = @($ev -cmatch '"action":"OPENED"').Count; Check ($opened -eq 1) 'OPENED is logged once for Calculator' "$opened rows"
 $sum = ([regex]::Matches(($ev -join "`n"), 'duration[a-z_]*\\?":\\?"?(\d+)') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum).Sum
 Check ([math]::Abs($sum - $real) -le 5) 'the logged time matches the real time' "logged $sum s, in front $([math]::Round($real, 1)) s"
 $p, $srv | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process CalculatorApp, charmap -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

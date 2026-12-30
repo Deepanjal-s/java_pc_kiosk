@@ -11,10 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-11-arm]
-        ref: [feature/log-store-apps-in-front]
+        ref: [1f1560a74bd74eb4df71f6afa26851fa89c0d122, feature/log-store-apps-in-front]
     name: ${{ matrix.os }} ${{ matrix.ref }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    # The old code has the bug, so its checks fail. That must not turn the run red.
+    continue-on-error: ${{ !startsWith(matrix.ref, 'feature/') }}
     steps:
       - uses: actions/checkout@v4
         with:
