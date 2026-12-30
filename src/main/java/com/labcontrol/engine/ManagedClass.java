@@ -8,11 +8,13 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -46,6 +48,12 @@ public final class ManagedClass implements AutoCloseable {
     private BrowserBridge browser;
     private JsonNode websites;
     private long websiteVersion = -1;
+    private static final long TITLE_WAIT_SECONDS = 2;
+    record Visit(String domain, String action, String address, String title, long time) {}
+    private record Waiting(Student student, Visit visit) {}
+    /** Visits whose title has not arrived yet. */
+    private final Map<String, Waiting> untitled = new LinkedHashMap<>();
+    private final ScheduledExecutorService titles = scheduler("BrowserTitles");
 
     public ManagedClass() {
         String pairing = System.getenv("KIOSK_BROWSER_TOKEN");
@@ -83,6 +91,7 @@ public final class ManagedClass implements AutoCloseable {
         if (id.isBlank() || classCode.isBlank()) throw new IOException("The server did not confirm a class session.");
         synchronized (this) {
             finishFocus(System.currentTimeMillis());
+            saveUntitled();
             rules = null;
             websites = null;
             websiteVersion = -1;
@@ -105,6 +114,7 @@ public final class ManagedClass implements AutoCloseable {
                 if (student != current) return;
                 if (!response.path("active").asBoolean()) {
                     finishFocus(System.currentTimeMillis());
+                    saveUntitled();
                     student = null;
                     rules = null;
                     websites = null;
@@ -174,17 +184,64 @@ public final class ManagedClass implements AutoCloseable {
     }
 
     private synchronized void browserEvent(JsonNode event) {
+        String id = event.path("visit").asText("");
+        if (!event.has("domain")) {
+            saveVisit(untitled.remove(id), text(event, "title", MAX_TITLE));
+            return;
+        }
         if (student == null || rules == null || websites == null || System.nanoTime() >= rules.deadline()
                 || !student.id().equals(event.path("session").asText())) return;
+        Visit visit = visit(event, System.currentTimeMillis());
+        if (visit == null) return;
+        Waiting next = new Waiting(student, visit);
+        if (id.length() != 36 || untitled.size() >= 100) {
+            saveVisit(next, visit.title());
+            return;
+        }
+        untitled.put(id, next);
+        titles.schedule(() -> {
+            synchronized (this) { saveVisit(untitled.remove(id), null); }
+        }, TITLE_WAIT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private static final int MAX_ADDRESS = 2000;
+    private static final int MAX_TITLE = 300;
+
+    /** Reads a visit from the extension, or null if it is not valid. */
+    static Visit visit(JsonNode event, long now) {
         String domain = event.path("domain").asText();
         String action = event.path("action").asText();
         if (domain.length() > 240 || !domain.matches("[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
-                || !(action.equals("OPENED") || action.equals("BLOCKED"))) return;
-        Student current = student;
-        service.logClassActivity(pc, domain, "web:" + domain, action, current.classCode(), current.roll(), current.id());
-        if (action.equals("OPENED")) {
-            service.addClassUsage(current.classCode(), domain, "web:" + domain, current.name(), current.roll(), current.id());
+                || !(action.equals("OPENED") || action.equals("BLOCKED"))) return null;
+        String address = text(event, "url", MAX_ADDRESS);
+        // An address of another site, or with a user name in front of the site, is left out. The visit still counts.
+        if (address != null && !address.matches("https?://" + Pattern.quote(domain) + "\\.?(:\\d{1,5})?([/?#]\\S*)?")) {
+            address = null;
         }
+        // The visit happened a moment before this message. A time from further away is not believed.
+        long time = event.path("time").asLong(now);
+        return new Visit(domain, action, address, text(event, "title", MAX_TITLE),
+                time > now || now - time > 10_000 ? now : time);
+    }
+
+    private static String text(JsonNode event, String field, int limit) {
+        String value = event.path(field).isTextual() ? event.path(field).asText().replace('\0', ' ').strip() : "";
+        if (value.isEmpty()) return null;
+        return value.codePointCount(0, value.length()) <= limit ? value
+                : value.substring(0, value.offsetByCodePoints(0, limit));
+    }
+
+    private void saveVisit(Waiting waiting, String title) {
+        if (waiting == null) return;
+        Student current = waiting.student();
+        Visit visit = waiting.visit();
+        service.logClassVisit(pc, visit.domain(), visit.action(), visit.address(), title, visit.time(),
+                current.classCode(), current.roll(), current.name(), current.id());
+    }
+
+    private void saveUntitled() {
+        untitled.values().forEach(waiting -> saveVisit(waiting, null));
+        untitled.clear();
     }
 
     private void scan() {
@@ -292,6 +349,7 @@ public final class ManagedClass implements AutoCloseable {
         Student previous;
         synchronized (this) {
             finishFocus(System.currentTimeMillis());
+            saveUntitled();
             previous = student;
             student = null;
             rules = null;
@@ -314,5 +372,6 @@ public final class ManagedClass implements AutoCloseable {
         if (browser != null) browser.close();
         heartbeat.shutdownNow();
         monitoring.shutdownNow();
+        titles.shutdownNow();
     }
 }

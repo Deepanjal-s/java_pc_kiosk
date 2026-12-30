@@ -16,6 +16,34 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SupabaseServiceTest extends TestCase {
+    public void testVisitIsSavedInBothListsWithAddressTitleAndTime() throws Exception {
+        var folder = Files.createTempDirectory("kiosk-visit-test");
+        // Nothing listens on this port, so the events stay in the folder.
+        var service = new SupabaseService(URI.create("http://127.0.0.1:9"), "test", "kiosk@example.invalid", "test", folder);
+        try {
+            service.logClassVisit("PC-1", "example.org", "OPENED", "https://example.org/a", "A page", 5000L, "A", "1", "One", "s");
+            service.logClassVisit("PC-1", "example.org", "BLOCKED", null, null, 6000L, "A", "1", "One", "s");
+        } finally {
+            service.stopWriter();
+        }
+        var kinds = new java.util.ArrayList<String>();
+        try (var files = Files.list(folder)) {
+            for (var path : files.sorted().toList()) {
+                JsonNode event = new ObjectMapper().readTree(path.toFile());
+                JsonNode fields = event.path("fields");
+                boolean opened = fields.path("timestamp").asLong() == 5000L;
+                kinds.add((opened ? "opened " : "blocked ") + event.path("kind").asText());
+                assertEquals("web:example.org", fields.path("process_name").asText());
+                assertEquals(opened ? "https://example.org/a" : "", fields.path("page_url").asText());
+                assertEquals(opened ? "A page" : "", fields.path("page_title").asText());
+                Files.delete(path);
+            }
+        }
+        Files.deleteIfExists(folder);
+        java.util.Collections.sort(kinds);
+        assertEquals(java.util.List.of("blocked activity", "opened activity", "opened usage"), kinds);
+    }
+
     public void testDiskQueueReplaysSameEventAfterRestart() throws Exception {
         var folder = Files.createTempDirectory("kiosk-offline-test");
         var received = new LinkedBlockingQueue<JsonNode>();
