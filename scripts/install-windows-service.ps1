@@ -1,44 +1,73 @@
 # install-windows-service.ps1
-# Requires Administrator Rights
+# Run as administrator to install the kiosk for every account on this PC.
+# Without administrator rights it is installed for the current account only.
 
 $ErrorActionPreference = "Stop"
+
+$name = "LabControlStudentAgent"
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
 
 Write-Host "=========================================================" -ForegroundColor Cyan
 Write-Host " Installing Lab Control Student Agent on Windows PC      " -ForegroundColor Cyan
 Write-Host "=========================================================" -ForegroundColor Cyan
 
-$installDir = "C:\Program Files\LabControlStudentAgent"
-$sourceDir = "dist\windows\LabControlStudentAgent"
-
-if (-not (Test-Path $sourceDir)) {
-    Write-Error "Source package directory not found ($sourceDir). Run scripts\build-windows-installer.ps1 first."
-    exit 1
+# 1. Find the program: next to "scripts" in the ZIP, or in dist\windows after a build
+$root = Split-Path -Path $PSScriptRoot -Parent
+$sourceDir = @((Join-Path $root $name), (Join-Path $root "dist\windows\$name")) |
+    Where-Object { Test-Path (Join-Path $_ "$name.exe") } | Select-Object -First 1
+if (-not $sourceDir) {
+    throw "Program folder $name not found in $root or $root\dist\windows. Run scripts\build-windows-installer.ps1 first."
 }
 
-# Check if Program Files is writable, else fallback to LocalAppData
+if ($isAdmin) {
+    $installDir = Join-Path $env:ProgramFiles $name
+    Write-Host "Target location: $installDir (all accounts)" -ForegroundColor Green
+} else {
+    $installDir = Join-Path $env:LOCALAPPDATA $name
+    Write-Host "Target location: $installDir (this account only)" -ForegroundColor Yellow
+}
+$exePath = Join-Path $installDir "$name.exe"
+
+# 2. Copy the new files next to the old ones first, so a failed copy changes nothing
+Write-Host "[1/4] Copying program files..." -ForegroundColor Yellow
+$newDir = Join-Path $installDir "update-new"
+$oldDir = Join-Path $installDir "update-old"
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+foreach ($dir in $newDir, $oldDir) {
+    if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+}
+Copy-Item -Path $sourceDir -Destination $newDir -Recurse -Force
+New-Item -ItemType Directory -Force -Path $oldDir | Out-Null
+
+# 3. Stop a running kiosk, then swap the files. Other files, such as policy.json, stay.
+Write-Host "[2/4] Stopping a running kiosk and replacing its files..." -ForegroundColor Yellow
+Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $isAdmin -or $_.Path -eq $exePath } | ForEach-Object {
+    Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue
+    if (-not $_.WaitForExit(10000)) { throw "The running kiosk (process $($_.Id)) could not be stopped. Nothing was changed." }
+}
+$moved = @()
+$added = @()
 try {
-    $testPath = Join-Path $installDir ".test_write"
-    New-Item -ItemType Directory -Force -Path $installDir -ErrorAction Stop | Out-Null
-    New-Item -ItemType File -Path $testPath -Force -ErrorAction Stop | Out-Null
-    Remove-Item -Force $testPath -ErrorAction SilentlyContinue
-    Write-Host "Target location: $installDir (System Administrative Mode)" -ForegroundColor Green
+    foreach ($item in Get-ChildItem -Force $newDir) {
+        $target = Join-Path $installDir $item.Name
+        if (Test-Path $target) {
+            Move-Item -Path $target -Destination $oldDir
+            $moved += $item.Name
+        }
+        Move-Item -Path $item.FullName -Destination $target
+        $added += $item.Name
+    }
 } catch {
-    $installDir = "$env:LOCALAPPDATA\LabControlStudentAgent"
-    Write-Host "Target location: $installDir (User Local Application Mode)" -ForegroundColor Yellow
+    $reason = $_
+    foreach ($item in $added) { Remove-Item -Recurse -Force (Join-Path $installDir $item) }
+    foreach ($item in $moved) { Move-Item -Path (Join-Path $oldDir $item) -Destination $installDir }
+    if ($isAdmin) { Start-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue }
+    throw "The program files could not be replaced, the old ones were put back. $reason"
 }
+foreach ($dir in $newDir, $oldDir) { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
 
-if (Test-Path $installDir) {
-    Remove-Item -Recurse -Force $installDir -ErrorAction SilentlyContinue
-}
-
-$parentDir = Split-Path -Path $installDir -Parent
-if (-not (Test-Path $parentDir)) {
-    New-Item -ItemType Directory -Force -Path $parentDir | Out-Null
-}
-
-Copy-Item -Path $sourceDir -Destination $parentDir -Recurse -Force
-
-# 3. Create default LOCKED policy.json in install directory
+# 4. Create the default LOCKED policy.json, unless there is one already
 $policyFile = Join-Path $installDir "policy.json"
 if (-not (Test-Path $policyFile)) {
     Write-Host "[3/4] Writing default LOCKED policy (blocking msedge.exe)..." -ForegroundColor Yellow
@@ -48,35 +77,41 @@ if (-not (Test-Path $policyFile)) {
         blockedSites = @()
     } | ConvertTo-Json -Depth 3
     Set-Content -Path $policyFile -Value $defaultPolicy -Encoding UTF8
-}
-
-# 4. Create Windows Startup Task in Task Scheduler
-Write-Host "[4/4] Configuring automatic Windows startup background task..." -ForegroundColor Yellow
-$exePath = Join-Path $installDir "LabControlStudentAgent.exe"
-
-# Create task running at system logon/boot in background
-schtasks /Create /TN "LabControlStudentAgent" /TR "`"$exePath`"" /SC ONLOGON /RL HIGHEST /F
-
-if ($LASTEXITCODE -eq 0) {
-    Write-Host "Auto-start task successfully registered." -ForegroundColor Green
 } else {
-    Write-Warning "schtasks returned non-zero code. Falling back to Windows Startup folder auto-start..."
-    $startupFolder = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup"
-    $vbsPath = Join-Path $startupFolder "LabControlStudentAgent.vbs"
-    $vbsContent = "Set WshShell = CreateObject(`"WScript.Shell`")`nWshShell.Run `"`"$exePath`"`", 0, False"
-    Set-Content -Path $vbsPath -Value $vbsContent -Encoding UTF8
-    Write-Host "Created silent startup script in Windows Startup folder: $vbsPath" -ForegroundColor Green
+    Write-Host "[3/4] Keeping the existing policy.json" -ForegroundColor Yellow
 }
 
-# 5. Start task immediately
-Write-Host "Starting Student Agent background service..." -ForegroundColor Yellow
-try {
-    schtasks /Run /TN "LabControlStudentAgent" 2>$null
-} catch {}
+# 5. Start the kiosk at every sign-in, and now
+Write-Host "[4/4] Configuring the start at sign-in..." -ForegroundColor Yellow
+if ($isAdmin) {
+    # The group "Users" makes the task run in the account that signs in, not in the installer's.
+    $action = New-ScheduledTaskAction -Execute $exePath -WorkingDirectory $installDir
+    $trigger = New-ScheduledTaskTrigger -AtLogOn
+    $principal = New-ScheduledTaskPrincipal -GroupId "S-1-5-32-545" -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances Parallel
+    Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal `
+        -Settings $settings -Force | Out-Null
+    Start-ScheduledTask -TaskName $name
+} else {
+    $startupFolder = [Environment]::GetFolderPath("Startup")
+    $vbsPath = Join-Path $startupFolder "$name.vbs"
+    Set-Content -Path $vbsPath -Encoding Unicode -Value @"
+Set WshShell = CreateObject("WScript.Shell")
+WshShell.CurrentDirectory = "$installDir"
+WshShell.Run """$exePath""", 0, False
+"@
+    Start-Process -FilePath "$env:WINDIR\System32\wscript.exe" -ArgumentList "`"$vbsPath`""
+}
 
-# Fallback direct start if schtasks run fails
-if (-not (Get-Process "LabControlStudentAgent" -ErrorAction SilentlyContinue)) {
-    Start-Process -FilePath $exePath -WorkingDirectory $installDir -WindowStyle Hidden
+# 6. Report success only if the kiosk really runs
+$running = $null
+for ($i = 0; $i -lt 30 -and -not $running; $i++) {
+    Start-Sleep -Milliseconds 500
+    $running = Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exePath }
+}
+if (-not $running) {
+    throw "The files are installed in $installDir, but the kiosk did not start. Check the task $name in Task Scheduler."
 }
 
 Write-Host "=========================================================" -ForegroundColor Cyan
