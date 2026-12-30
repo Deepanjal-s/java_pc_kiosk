@@ -64,6 +64,7 @@ public final class ManagedClass implements AutoCloseable {
         Rules current = rules;
         if (current == null) return "Joined. Waiting for class policy.";
         if (System.nanoTime() >= current.deadline()) return "Policy expired. Waiting for the kiosk to reconnect.";
+        if (!AppControl.isSupported()) return "Class active. " + AppControl.UNAVAILABLE;
         return "Class active. Monitoring and restrictions are running.";
     }
 
@@ -124,6 +125,7 @@ public final class ManagedClass implements AutoCloseable {
                 } else {
                     return;
                 }
+                status = AppControl.status(status, !blocked.isEmpty(), AppControl.isSupported());
                 long lease = Math.max(0, Math.min(120, response.path("lease_seconds").asLong()));
                 rules = new Rules(response.path("version").asLong(), System.nanoTime() + TimeUnit.SECONDS.toNanos(lease),
                         Set.copyOf(blocked), status);
@@ -170,7 +172,7 @@ public final class ManagedClass implements AutoCloseable {
         Student current = student;
         Rules currentRules = rules;
         if (current == null || currentRules == null || System.nanoTime() >= currentRules.deadline()
-                || user.isBlank() || !System.getProperty("os.name").startsWith("Windows")) {
+                || user.isBlank() || !AppControl.isSupported()) {
             synchronized (this) { finishFocus(System.currentTimeMillis()); }
             return;
         }

@@ -25,7 +25,7 @@ public class Main {
         System.out.println("Blocked Apps: " + policy.blockedApps);
 
         ProcessMonitor monitor = new ProcessMonitor();
-        monitor.start(policy);
+        if (!monitor.start(policy)) System.exit(1);
 
         System.out.println("Process monitoring active in background.");
 

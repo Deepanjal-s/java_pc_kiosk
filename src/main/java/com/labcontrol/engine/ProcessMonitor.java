@@ -4,6 +4,7 @@ import com.labcontrol.model.Policy;
 import com.labcontrol.service.SupabaseService;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.util.HashSet;
 import java.util.Set;
@@ -24,20 +25,34 @@ public class ProcessMonitor {
         this.supabaseService = supabaseService;
     }
 
-    public void start(Policy policy) {
-        if (!started.compareAndSet(false, true)) {
-            return;
+    /** Returns false if this system cannot be monitored. */
+    public boolean start(Policy policy) {
+        if (!AppControl.isSupported()) {
+            System.err.println(AppControl.UNAVAILABLE);
+            return false;
         }
+        if (!started.compareAndSet(false, true)) {
+            return true;
+        }
+        watch(policy).start();
+        return true;
+    }
 
-        new Thread(() -> {
+    Process listProcesses() throws IOException {
+        return Runtime.getRuntime().exec("tasklist");
+    }
+
+    Thread watch(Policy policy) {
+        return new Thread(() -> {
 
             Set<String> previousProcesses = new HashSet<>();
             boolean isBaselineEstablished = false;
+            String lastError = null;
 
             while (true) {
                 try {
                     Set<String> currentProcesses = new HashSet<>();
-                    Process process = Runtime.getRuntime().exec("tasklist");
+                    Process process = listProcesses();
 
                     try (BufferedReader reader = new BufferedReader(
                             new InputStreamReader(process.getInputStream())
@@ -82,14 +97,21 @@ public class ProcessMonitor {
                         }
                         previousProcesses = currentProcesses;
                     }
-
-                    Thread.sleep(2000);
-
+                    lastError = null;
                 } catch (Exception e) {
-                    System.err.println("Error in ProcessMonitor loop: " + e.getMessage());
+                    // The same error is printed once, not every round.
+                    if (!String.valueOf(e.getMessage()).equals(lastError)) {
+                        lastError = String.valueOf(e.getMessage());
+                        System.err.println("Error in ProcessMonitor loop: " + lastError);
+                    }
+                }
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException e) {
+                    return;
                 }
             }
 
-        }, "ProcessMonitorThread").start();
+        }, "ProcessMonitorThread");
     }
 }
