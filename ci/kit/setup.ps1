@@ -41,7 +41,7 @@ try {
     }
     Set-Content "$target\start.cmd" -Encoding ascii @'
 @echo off
-tasklist /FI "IMAGENAME eq LabControlStudentAgent.exe" /FI "USERNAME eq %USERNAME%" | find /I "LabControlStudentAgent.exe" >nul && (echo The kiosk is already running. Look near the clock, under the small arrow. & timeout /t 8 & exit /b)
+tasklist /FO CSV /NH /FI "IMAGENAME eq LabControlStudentAgent.exe" /FI "USERNAME eq %USERNAME%" | find /I "LabControlStudentAgent.exe" >nul && (echo The kiosk is already running. Look near the clock, under the small arrow. & timeout /t 8 & exit /b)
 set /p KIOSK_BROWSER_TOKEN=<"%ProgramData%\LabControlStudentAgent\pairing-code.txt"
 start "" /D "%USERPROFILE%" "C:\WorkshopKiosk\LabControlStudentAgent\LabControlStudentAgent.exe" --student
 '@
