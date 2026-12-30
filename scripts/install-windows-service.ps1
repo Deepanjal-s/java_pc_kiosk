@@ -46,22 +46,23 @@ Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $isAdmin 
     Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue
     if (-not $_.WaitForExit(10000)) { throw "The running kiosk (process $($_.Id)) could not be stopped. Nothing was changed." }
 }
+# Directory.Move renames files and folders in one go, or changes nothing.
 $moved = @()
 $added = @()
 try {
     foreach ($item in Get-ChildItem -Force $newDir) {
         $target = Join-Path $installDir $item.Name
         if (Test-Path $target) {
-            Move-Item -Path $target -Destination $oldDir
+            [IO.Directory]::Move($target, (Join-Path $oldDir $item.Name))
             $moved += $item.Name
         }
-        Move-Item -Path $item.FullName -Destination $target
+        [IO.Directory]::Move($item.FullName, $target)
         $added += $item.Name
     }
 } catch {
     $reason = $_
     foreach ($item in $added) { Remove-Item -Recurse -Force (Join-Path $installDir $item) }
-    foreach ($item in $moved) { Move-Item -Path (Join-Path $oldDir $item) -Destination $installDir }
+    foreach ($item in $moved) { [IO.Directory]::Move((Join-Path $oldDir $item), (Join-Path $installDir $item)) }
     if ($isAdmin) { Start-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue }
     throw "The program files could not be replaced, the old ones were put back. $reason"
 }
