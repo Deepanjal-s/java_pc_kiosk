@@ -6,7 +6,7 @@ function Check($ok, $what, $detail = '') { if (-not $ok) { $script:failed++ }; W
 function Alive($n) { [bool](Get-Process -Name $n -ErrorAction SilentlyContinue) }
 $bin = 'C:\probe'; New-Item -ItemType Directory -Force $bin | Out-Null
 'class P { static void Main() { System.Threading.Thread.Sleep(60000); } }' | Set-Content "$bin\p.cs"
-foreach ($n in 'sysprobe', 'userprobe', 'bothprobe', 'notepad++') { & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/out:$bin\$n.exe" "$bin\p.cs"; if ($LASTEXITCODE) { exit 1 } }
+foreach ($n in 'sysprobe', 'userprobe', 'bothprobe', 'laterprobe', 'notepad++') { & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/out:$bin\$n.exe" "$bin\p.cs"; if ($LASTEXITCODE) { exit 1 } }
 function As-System($n) { Register-ScheduledTask -TaskName $n -Force -Action (New-ScheduledTaskAction -Execute "$bin\$n.exe") -Principal (New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount) | Out-Null; Start-ScheduledTask $n }
 function Run($name, $policy, [scriptblock]$during) {
   $dir = Join-Path $env:RUNNER_TEMP $name; New-Item -ItemType Directory -Force $dir | Out-Null
@@ -43,4 +43,12 @@ Run 'listed' '{"mode":"LOCKED","blockedApps":["msedge.exe","notepad++.exe"],"blo
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Close-Edge
 Run 'new' $null { Edge; Start-Sleep 8; Check (-not (Alive msedge)) 'no policy.json yet: Edge is closed, as before' }
 Check ((Get-Content $file -Raw) -match 'msedge\.exe') 'the new policy.json lists Edge'
+Close-Edge
+$one = '{"mode":"LOCKED","blockedApps":["msedge.exe"],"blockedSites":[]}'
+Run 'later' $one { As-System laterprobe; Start-Sleep 6; Start-Process "$bin\laterprobe.exe"; Start-Sleep 5 }
+Check ($text -match '\[OPENED\].*\(laterprobe\.exe\)') 'first run by Windows, later by a person: logged'
+Get-Process userprobe -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+$env:JAVA_TOOL_OPTIONS = '-Djna.nounpack=true'
+Run 'nojna' $one { Start-Process "$bin\userprobe.exe"; Start-Sleep 5; Edge; Start-Sleep 8; Check (-not (Alive msedge)) 'JNA cannot load: Edge on the list still closes' }
+$env:JAVA_TOOL_OPTIONS = $null; Check ($text -match '\[OPENED\].*\(userprobe\.exe\)') 'JNA cannot load: apps are still logged'
 exit $script:failed

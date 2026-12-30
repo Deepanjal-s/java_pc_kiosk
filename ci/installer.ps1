@@ -57,4 +57,13 @@ $cred = [pscredential]::new("$env:COMPUTERNAME\kstudent", $sec); New-Item -ItemT
 $p = Start-Process powershell.exe -Credential $cred -LoadUserProfile -WorkingDirectory C:\kout -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\kout\run.ps1' -PassThru -WindowStyle Hidden; [void]$p.WaitForExit(90000)
 $r = if (Test-Path C:\kout\r.txt) { (Get-Content C:\kout\r.txt -Raw).Trim() } else { 'no answer' }
 Check ($r -eq 'exit 0; pending True; exe True; running True; vbs True') 'account without administrator rights: own copy, unsent logs kept' $r; if ($r -notmatch 'exit 0') { Get-Content C:\kout\log.txt -ErrorAction SilentlyContinue } # shown only on failure
+# later an administrator installs for all accounts
+$vbs = 'C:\Users\kstudent\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\LabControlStudentAgent.vbs'; $own = 'C:\Users\kstudent\AppData\Local\LabControlStudentAgent'
+$had = Test-Path $vbs; Install; Check ($code -eq 0 -and $had -and -not (Test-Path $vbs)) 'install for all accounts removes the older start file of one account' "exit $code, was there $had"
+Check (Test-Path "$own\pending\event.json") 'its unsent logs stay'
+Check (@(Kiosk | Where-Object Path -ne "$dir\$n.exe").Count -eq 0 -and (Kiosk).Count -ge 1) 'only the new kiosk runs'
+Check ($out -match 'Blocked by policy.json: msedge.exe') 'the message names what is blocked'
+'{ broken' | Set-Content "$dir\policy.json"; Install; Check ($code -eq 0 -and $out -match 'cannot be read') 'a broken policy.json is reported, the installation is fine' "exit $code"
+Remove-Item C:\kout\r.txt, C:\kout\log.txt; $p = Start-Process powershell.exe -Credential $cred -LoadUserProfile -WorkingDirectory C:\kout -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\kout\run.ps1' -PassThru -WindowStyle Hidden; [void]$p.WaitForExit(60000)
+Check ((Get-Content C:\kout\r.txt -Raw) -match '^exit 1' -and (Get-Content C:\kout\log.txt -Raw) -match 'already installed for all' -and -not (Test-Path $vbs)) 'a student cannot add a second kiosk next to it' "$(Get-Content C:\kout\r.txt)"
 exit $script:failed
