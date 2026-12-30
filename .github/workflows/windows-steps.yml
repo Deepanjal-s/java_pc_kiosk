@@ -38,4 +38,6 @@ jobs:
         run: ./ci/vscode.ps1 kiosk/target/LabControlStudentAgent-1.0.0.jar
       - name: VS Code on Linux
         if: runner.os == 'Linux'
-        run: xvfb-run -a pwsh ./ci/vscode.ps1 kiosk/target/LabControlStudentAgent-1.0.0.jar
+        run: |
+          sudo apt-get install -y -qq x11-utils xvfb >/dev/null 2>&1 || true
+          xvfb-run -a pwsh ./ci/vscode.ps1 kiosk/target/LabControlStudentAgent-1.0.0.jar
