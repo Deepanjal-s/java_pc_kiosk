@@ -1,0 +1,34 @@
+# Builds the branches for Pragament/java_pc_kiosk#13 on Windows and runs their tests. Lives only in this fork, uses no secrets.
+name: Windows build of the Linux steps
+on:
+  push:
+    branches: [ci-linux-steps]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [feature/honest-app-status]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.branch }}
+          path: kiosk
+      - name: Build and run the unit tests
+        shell: pwsh
+        working-directory: kiosk
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          mvn -B -ntp clean package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: PC mode with real apps
+        shell: pwsh
+        run: ./ci/pc-mode.ps1 kiosk\target\LabControlStudentAgent-1.0.0.jar
