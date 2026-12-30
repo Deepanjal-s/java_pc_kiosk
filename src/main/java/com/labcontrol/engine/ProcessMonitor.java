@@ -62,23 +62,24 @@ public class ProcessMonitor {
                 try {
                     Map<String, List<ProcessHandle>> apps = listApps();
                     String notClosed = null;
-                    if (isBaselineEstablished) {
-                        for (var app : apps.entrySet()) {
-                            String processName = app.getKey();
-                            boolean blocked = !UsageMonitor.isIgnoredProcess(processName)
-                                    && isBlocked(policy, processName, AppControl.isWindows());
-                            if (!blocked && !RunningApps.isLogged(processName, app.getValue())) continue;
-                            if (!previousProcesses.contains(processName)) {
-                                String appName = UsageMonitor.getFriendlyAppName(processName);
-                                String action = blocked ? "BLOCKED" : "OPENED";
-                                System.out.println("[" + action + "] " + appName + " (" + processName + ") on " + pcName);
-                                supabaseService.logActivity(pcName, appName, processName, action);
-                            }
-                            if (blocked && !RunningApps.close(app.getValue())) notClosed = processName;
+                    Set<String> seen = new HashSet<>();
+                    for (var app : apps.entrySet()) {
+                        String processName = app.getKey();
+                        boolean blocked = !UsageMonitor.isIgnoredProcess(processName)
+                                && isBlocked(policy, processName, AppControl.isWindows());
+                        if (!blocked && !RunningApps.isLogged(processName, app.getValue())) continue;
+                        seen.add(processName);
+                        if (!isBaselineEstablished) continue;
+                        if (!previousProcesses.contains(processName)) {
+                            String appName = UsageMonitor.getFriendlyAppName(processName);
+                            String action = blocked ? "BLOCKED" : "OPENED";
+                            System.out.println("[" + action + "] " + appName + " (" + processName + ") on " + pcName);
+                            supabaseService.logActivity(pcName, appName, processName, action);
                         }
+                        if (blocked && !RunningApps.close(app.getValue())) notClosed = processName;
                     }
                     isBaselineEstablished = true;
-                    previousProcesses = new HashSet<>(apps.keySet());
+                    previousProcesses = seen;
                     if (notClosed != null) throw new IOException("Could not close " + notClosed);
                     lastError = null;
                 } catch (Exception e) {

@@ -16,9 +16,14 @@ final class WindowsSession {
         static final Kernel32 API = Native.load("kernel32", Kernel32.class);
     }
 
-    /** False also for a program that has already ended. */
+    /** False also for a program that has already ended, and if Windows cannot be asked. */
     static boolean isService(ProcessHandle process) {
-        IntByReference session = new IntByReference();
-        return Holder.API.ProcessIdToSessionId((int) process.pid(), session) && session.getValue() == 0;
+        try {
+            IntByReference session = new IntByReference();
+            return Holder.API.ProcessIdToSessionId((int) process.pid(), session) && session.getValue() == 0;
+        } catch (LinkageError e) {
+            // Some locked-down PCs do not let JNA load. Monitoring must go on.
+            return false;
+        }
     }
 }
