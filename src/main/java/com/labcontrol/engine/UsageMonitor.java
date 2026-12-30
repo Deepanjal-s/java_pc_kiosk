@@ -5,6 +5,7 @@ import com.labcontrol.service.SupabaseService;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -29,7 +30,8 @@ public class UsageMonitor {
             "dashost.exe", "upfc.exe", "usocoreworker.exe", "edgewebview2.exe", "msedgewebview2.exe",
             "gamebar.exe", "gamebarpresenter.exe", "xboxgamebar.exe", "xboxstat.exe",
             "textinputhost.exe", "widgets.exe", "phoneexperiencehost.exe", "lockapp.exe",
-            "searchhost.exe", "searchindexer.exe", "searchprotocolhost.exe", "searchfilterhost.exe"
+            "searchhost.exe", "searchindexer.exe", "searchprotocolhost.exe", "searchfilterhost.exe",
+            "tiworker.exe", "trustedinstaller.exe", "wmiadap.exe", "elevation_service.exe", "slidetoshutdown.exe"
     ));
 
     private static final Map<String, String> APP_NAME_MAP = new HashMap<>();
@@ -177,8 +179,8 @@ public class UsageMonitor {
     }
 
     private Set<String> getRunningProcesses() {
-        Set<String> processes = new HashSet<>(RunningApps.list().keySet());
-        processes.removeIf(name -> !RunningApps.isLogged(name));
-        return processes;
+        Map<String, List<ProcessHandle>> apps = RunningApps.list();
+        apps.entrySet().removeIf(app -> !RunningApps.isLogged(app.getKey(), app.getValue()));
+        return apps.keySet();
     }
 }
