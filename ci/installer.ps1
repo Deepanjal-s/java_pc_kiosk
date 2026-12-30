@@ -33,7 +33,7 @@ Check (@(Get-ScheduledTask $n).Count -eq 1) '#21 one task'
 
 $jar = Get-ChildItem "$dir\app\*.jar" | Select-Object -First 1; $lock = [IO.File]::Open($jar.FullName, 'Open', 'Read', 'Read')
 Install; Check ($code -ne 0 -and $out -match 'old ones were put back') '#21 a locked file: fails with a clear message' "exit $code"; $lock.Dispose()
-Check ((Compare-Object $want (Names $dir | Where-Object { $_ -notmatch '^\\update-' })).Count -eq 0) '#21 a locked file: installation still whole'
+$diff = @(Compare-Object $want (Names $dir | Where-Object { $_ -notmatch '^\\update-' })); Check ($diff.Count -eq 0) '#21 a locked file: installation still whole' (($diff | Select-Object -First 6 | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '; ')
 for ($i = 0; $i -lt 20 -and -not (Kiosk); $i++) { Start-Sleep -Milliseconds 500 }; Check ((Kiosk).Count -ge 1) '#21 a locked file: old kiosk runs again'
 
 (Kiosk) | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2; Remove-Item -Recurse -Force "$dir\runtime", "$dir\$n.exe"
@@ -49,6 +49,7 @@ Push-Location C:\repo; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File
 $pw = [guid]::NewGuid().ToString() + 'aA1!'; $sec = ConvertTo-SecureString $pw -AsPlainText -Force; New-LocalUser kstudent -Password $sec | Out-Null; Add-LocalGroupMember -SID S-1-5-32-545 -Member kstudent
 $cred = [pscredential]::new("$env:COMPUTERNAME\kstudent", $sec); New-Item -ItemType Directory C:\kout | Out-Null; icacls C:\kout /grant 'kstudent:(OI)(CI)M' | Out-Null
 @"
+`$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData'); `$env:APPDATA = [Environment]::GetFolderPath('ApplicationData'); `$env:TEMP = "`$env:LOCALAPPDATA\Temp"; `$env:TMP = `$env:TEMP
 `$d = "`$env:LOCALAPPDATA\$n"; New-Item -ItemType Directory -Force "`$d\pending" | Out-Null; 'x' | Set-Content "`$d\pending\event.json"
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$src\scripts\install-windows-service.ps1' *> C:\kout\log.txt
 "exit `$LASTEXITCODE; pending `$(Test-Path "`$d\pending\event.json"); exe `$(Test-Path "`$d\$n.exe"); running `$([bool](Get-Process $n -ErrorAction SilentlyContinue)); vbs `$(Test-Path "`$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\$n.vbs")" | Set-Content C:\kout\r.txt
