@@ -1,0 +1,1 @@
+class Owners { public static void main(String[] a) { ProcessHandle.allProcesses().forEach(p -> { String c = p.info().command().orElse(""); if (!c.isEmpty()) System.out.println("OWNER | " + p.pid() + " | " + c.substring(c.lastIndexOf('\\') + 1) + " | user=" + p.info().user().orElse("(empty)")); }); } }
