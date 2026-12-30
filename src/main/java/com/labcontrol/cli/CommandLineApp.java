@@ -1,5 +1,6 @@
 package com.labcontrol.cli;
 
+import com.labcontrol.engine.AppControl;
 import com.labcontrol.engine.ProcessMonitor;
 import com.labcontrol.engine.ManagedClass;
 import com.labcontrol.engine.UsageMonitor;
@@ -65,8 +66,7 @@ public class CommandLineApp {
                         break;
 
                     case "start":
-                        monitor.start(policy);
-                        System.out.println("Monitoring started...");
+                        if (monitor.start(policy)) System.out.println("Monitoring started...");
                         break;
 
                     case "usage-start":
@@ -106,7 +106,9 @@ public class CommandLineApp {
                         }
                         try {
                             managed.join(join[1], join[2], join[3]);
-                            System.out.println("Class joined. Application monitoring starts after the policy is received.");
+                            System.out.println(AppControl.isSupported()
+                                    ? "Class joined. Application monitoring starts after the policy is received."
+                                    : "Class joined. " + AppControl.UNAVAILABLE);
                         } catch (java.io.IOException e) {
                             System.err.println(e.getMessage());
                         } catch (InterruptedException e) {

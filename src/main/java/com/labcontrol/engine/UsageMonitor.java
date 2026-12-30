@@ -94,6 +94,10 @@ public class UsageMonitor {
     }
 
     public synchronized void start(String classCode, String studentName, String studentId) {
+        if (!AppControl.isSupported()) {
+            System.err.println(AppControl.UNAVAILABLE);
+            return;
+        }
         if (monitorThread != null) {
             System.out.println("UsageMonitor is already running.");
             return;
