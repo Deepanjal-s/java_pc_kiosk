@@ -56,5 +56,5 @@ $cred = [pscredential]::new("$env:COMPUTERNAME\kstudent", $sec); New-Item -ItemT
 "@ | Set-Content C:\kout\run.ps1
 $p = Start-Process powershell.exe -Credential $cred -LoadUserProfile -WorkingDirectory C:\kout -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\kout\run.ps1' -PassThru -WindowStyle Hidden; [void]$p.WaitForExit(90000)
 $r = if (Test-Path C:\kout\r.txt) { (Get-Content C:\kout\r.txt -Raw).Trim() } else { 'no answer' }
-Check ($r -eq 'exit 0; pending True; exe True; running True; vbs True') 'account without administrator rights: own copy, unsent logs kept' $r; if ($r -notmatch 'exit 0') { Get-Content C:\kout\log.txt -ErrorAction SilentlyContinue }
+Check ($r -eq 'exit 0; pending True; exe True; running True; vbs True') 'account without administrator rights: own copy, unsent logs kept' $r; if ($r -notmatch 'exit 0') { Get-Content C:\kout\log.txt -ErrorAction SilentlyContinue } # shown only on failure
 exit $script:failed
