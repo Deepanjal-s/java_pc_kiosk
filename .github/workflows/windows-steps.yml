@@ -37,3 +37,19 @@ jobs:
       - name: Store apps
         shell: pwsh
         run: ./ci/store.ps1 kiosk/target/LabControlStudentAgent-1.0.0.jar
+  ubuntu:
+    name: ubuntu unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 1f1560a74bd74eb4df71f6afa26851fa89c0d122
+          path: kiosk
+      - run: |
+          cp ci/RunningAppsTest.java.txt kiosk/src/test/java/com/labcontrol/engine/RunningAppsTest.java
+          cd kiosk && JAVA_HOME=$JAVA_HOME_17_X64 mvn -B -ntp -Dstyle.color=never test | grep -E 'Tests run:|ERROR|BUILD'

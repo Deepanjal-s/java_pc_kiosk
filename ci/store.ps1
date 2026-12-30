@@ -21,9 +21,9 @@ $i.Environment['SUPABASE_URL'] = 'https://localhost:8443'; $i.Environment['SUPAB
 $p = [Diagnostics.Process]::Start($i); Start-Sleep 2; $p.StandardInput.WriteLine('join-class 123456 1 Test'); $p.StandardInput.Flush(); Start-Sleep 6
 function Sent { "$(Get-Content "$dir\requests.txt" -Raw -ErrorAction SilentlyContinue)" }
 Start-Process calc.exe; Start-Sleep 5; $f = Front; Check ($f -eq 'CalculatorApp.exe') 'Calculator in front is recognised' $f
-Start-Sleep 15; Start-Process mspaint.exe; Start-Sleep 8; $f = Front; Write-Host "INFO | now in front: $f"
+Start-Sleep 15; Start-Process charmap.exe; Start-Sleep 8; $f = Front; Write-Host "INFO | now in front: $f"
 $ev = Sent -split "`n" | Where-Object { $_ -match 'record_kiosk_events' -and $_ -match 'calculatorapp\.exe' }; $ev | Select-Object -First 4 | ForEach-Object { Write-Host "SENT | $_" }
 Check ([bool]($ev -match 'OPENED')) 'OPENED is logged for Calculator'
 $sec = [regex]::Matches(($ev -join "`n"), 'duration[a-z_]*\\?":\\?"?(\d+)') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Maximum; Check ($sec.Maximum -ge 14 -and $sec.Maximum -le 30) 'its time in front is logged (about 20 s)' "$($sec.Maximum) s"
-$p, $srv | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process CalculatorApp, mspaint -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+$p, $srv | Stop-Process -Force -ErrorAction SilentlyContinue; Get-Process CalculatorApp, charmap -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 exit $script:failed
