@@ -15,7 +15,7 @@ trap 'stop "Line $LINENO did not work. Take a photo of this window and call Deep
 [[ $(uname -m) == x86_64 ]] || stop 'The kiosk needs a 64-bit PC (x86_64). Use another PC.'
 [[ -d /run/systemd/system ]] || stop 'This Linux has no systemd. Use another PC.'
 . /etc/os-release; [[ " $ID ${ID_LIKE:-} " == *" ubuntu "* ]] || note "This is $PRETTY_NAME. The kit was tested only on Ubuntu."
-(($(df --output=avail -k /opt | tail -1) > 500000)) || stop 'Less than 500 MB are free. Free some space first.'
+(($(df --output=avail -k /opt | tail -1) > 800000)) || stop 'Less than 800 MB are free. Free some space first.'
 if [[ $(findmnt -no FSTYPE /) == overlay && ! $THAWED ]]; then stop 'This PC undoes all changes at a restart. Switch that off first, restart, and run this again. Nothing was changed.'; fi
 # An administrator can end every block, so students need a standard account. Nothing is changed here.
 admins=$(getent group sudo admin | cut -d: -f4 | tr ',' '\n' | grep -vx "${SUDO_USER:-root}" | sort -u | paste -sd, | sed 's/,/, /g' || true)
@@ -32,21 +32,20 @@ url=$(value SUPABASE_URL); key=$(value SUPABASE_PUBLISHABLE_KEY)
 case ${url%/} in https://kvwjpzowmqhwlehrbxwx.supabase.co) school='PVN Hostel';; https://vlgrrsmjezjnoimmwash.supabase.co) school='TEST DATABASE, not the school';; *) stop 'The address in settings/school.properties is not PVN Hostel.';; esac
 echo "School: $school"
 
-# One browser stays open and is recorded. All others are closed.
-program() { case $1 in edge) echo /opt/microsoft/msedge/msedge;; chrome) echo /opt/google/chrome/chrome;; esac; }
-new_enough() { local v; [[ -x $(program "$1") ]] && v=$(runuser -u nobody -- "$(program "$1")" --version 2>/dev/null | grep -oE '[0-9]+' | head -1) && ((v >= 120)); }
-if [[ ! $BROWSER ]]; then for b in edge chrome; do if new_enough $b; then BROWSER=$b; break; fi; done; fi
-if [[ ! $BROWSER ]]; then
-    [[ ! $QUIET ]] || stop 'Neither Microsoft Edge nor Google Chrome (120 or newer) is on this PC. Install Google Chrome first.'
-    read -rp 'This PC has no Microsoft Edge and no new Google Chrome. Type YES to download and install Google Chrome from Google: ' answer
-    [[ ${answer^^} == YES ]] || stop 'Install Google Chrome or Microsoft Edge first, then run this again.'
-    deb=$(mktemp -d)/google-chrome.deb; chmod 755 "$(dirname "$deb")"
-    if command -v curl >/dev/null; then curl -fL# -o "$deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; else wget -O "$deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; fi || stop 'The download did not work. Check the internet.'
-    apt-get install -y "$deb" || stop 'Google Chrome could not be installed. Close the software center, then run this again.'
-    rm -r "$(dirname "$deb")"; BROWSER=chrome
+# One browser stays open and is recorded: the Firefox of this kit, which has the extension already. All others are closed.
+# A second setup keeps the browser of the first one.
+if [[ ! $BROWSER ]]; then case $(cat "$D/browser.txt" 2>/dev/null || true) in *Edge) BROWSER=edge;; *Chrome) BROWSER=chrome;; *) BROWSER=firefox;; esac; fi
+case $BROWSER in
+    firefox) title='Firefox (workshop)' own=;;
+    edge) title='Microsoft Edge' own=msedge.exe program=/opt/microsoft/msedge/msedge;;
+    chrome) title='Google Chrome' own=chrome.exe program=/opt/google/chrome/chrome;;
+    *) stop 'The browser can be firefox, chrome or edge.';;
+esac
+if [[ $own ]]; then
+    [[ -x $program ]] || stop "$title is not on this PC. Install it first, or leave --browser out."
+    version=$(runuser -u nobody -- $program --version 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+    ((${version:-0} >= 120)) || stop "$title is older than version 120. Update it first."
 fi
-new_enough "$BROWSER" || stop "The browser $BROWSER is not on this PC, or it is older than version 120. Update it first."
-case $BROWSER in edge) title='Microsoft Edge' own=msedge.exe;; chrome) title='Google Chrome' own=chrome.exe;; esac
 echo "Browser for the students: $title"
 
 current=$(sed -n 's/^PC_NAME=//p' "$D/pc.properties" 2>/dev/null || true)
@@ -60,7 +59,7 @@ NUMBER=$(xargs <<< "${NUMBER:-$current}")
 echo 'Copying the kiosk...'
 # A running kiosk is closed here. Pages not sent yet wait on the disk and are sent later.
 systemctl stop workshop-kiosk 2>/dev/null || true
-for p in $(pgrep -x java); do if [[ $(readlink "/proc/$p/exe") == "$T"/* ]]; then kill -9 "$p"; fi; done
+for p in $(pgrep -x "java|firefox|firefox-bin"); do if [[ $(readlink "/proc/$p/exe") == "$T"/* ]]; then kill -9 "$p"; fi; done
 rm -rf "$T"; mkdir -p "$T" "$D"; echo 'Set up by the workshop kit. 9-REMOVE-UBUNTU.sh removes this folder.' > "$D/workshop-kit.txt"
 tar -xzf "$KIT/ubuntu/program.tar.gz" -C "$T" --no-same-owner; cp -r "$KIT/edge-extension" "$T/"; cp "$KIT/ubuntu/watch.sh" "$T/"
 printf '%s\n' "$lines" > "$D/supabase.local.properties"
@@ -79,11 +78,36 @@ entry() { printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nIcon=%s\n
 entry workshop-kiosk 'Workshop kiosk' "$T/start.sh" computer
 entry workshop-kiosk-code 'Pairing code' "$T/show-code.sh" dialog-password
 # Closed on this PC as long as the kiosk runs, also before a student signs in.
-for name in msedge chrome firefox brave opera vivaldi chromium epiphany falkon konqueror midori librewolf waterfox palemoon seamonkey zen floorp; do [[ $name.exe == "$own" ]] || echo "$name.exe"; done > "$D/always-blocked.txt"
+for name in msedge chrome firefox other-firefox brave opera vivaldi chromium epiphany falkon konqueror midori librewolf waterfox palemoon seamonkey zen floorp; do [[ $name.exe == "$own" || $name == firefox && $BROWSER == firefox ]] || echo "$name.exe"; done > "$D/always-blocked.txt"
+# The rules of a class leave the browser of this PC open.
+echo "${own:-firefox.exe}" > "$D/never-blocked.txt"
+# The kit's Firefox stands next to the one of the PC. The icons of the PC's Firefox open it until the removal.
+put_firefox() {
+    tar -xJf "$KIT/ubuntu/firefox-esr.tar.xz" -C "$T" --no-same-owner; cp "$KIT/ubuntu/kiosk.xpi" "$T/"; mkdir -p "$T/firefox/distribution"
+    sed "s|@XPI@|$T/kiosk.xpi|; s|@TOKEN@|$(cat "$D/pairing-code.txt")|" "$KIT/ubuntu/policies.json" > "$T/firefox/distribution/policies.json"
+    # Rules of the school for Firefox would win over ours. They come back with the removal.
+    if [[ -e /etc/firefox/policies/policies.json ]]; then mv /etc/firefox/policies/policies.json "$D/firefox-policies-before.json"; fi
+    printf '#!/bin/bash\nexport MOZ_ALLOW_DOWNGRADE=1\nexec %s/firefox/firefox "$@"\n' "$T" > "$T/firefox.sh"
+    mkdir -p /usr/local/share/applications
+    for name in firefox firefox_firefox workshop-firefox; do
+        f=/usr/local/share/applications/$name.desktop
+        [[ -e $f ]] || printf '[Desktop Entry]\nType=Application\nName=Firefox (workshop)\nExec=%s/firefox.sh %%u\nIcon=%s/firefox/browser/chrome/icons/default/default128.png\nTerminal=false\nStartupWMClass=firefox-esr\nCategories=Network;WebBrowser;\nMimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;\nX-Workshop-Kiosk=true\n' "$T" "$T" > "$f"
+    done
+    # Newer Ubuntu lets only known programs build their own safety box.
+    if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+        printf 'abi <abi/4.0>,\nprofile workshop-kiosk-firefox %s/firefox/firefox flags=(unconfined) {\n  userns,\n}\n' "$T" > /etc/apparmor.d/workshop-kiosk-firefox
+        apparmor_parser -r /etc/apparmor.d/workshop-kiosk-firefox || rm -f /etc/apparmor.d/workshop-kiosk-firefox
+    fi
+}
+undo_firefox() {
+    if [[ -e $D/firefox-policies-before.json ]]; then mkdir -p /etc/firefox/policies; mv "$D/firefox-policies-before.json" /etc/firefox/policies/policies.json; fi
+    for f in /usr/local/share/applications/{firefox,firefox_firefox,workshop-firefox}.desktop; do if grep -qs '^X-Workshop-Kiosk' "$f"; then rm "$f"; fi; done
+}
 # Windows without the extension: private and guest windows and new profiles.
 edge_policy=/etc/opt/edge/policies/managed/workshop-kiosk.json chrome_policy=/etc/opt/chrome/policies/managed/workshop-kiosk.json
-rm -f $edge_policy $chrome_policy
+rm -f $edge_policy $chrome_policy; undo_firefox
 case $BROWSER in
+    firefox) put_firefox;;
     edge) mkdir -p "$(dirname $edge_policy)"; echo '{"InPrivateModeAvailability": 1, "BrowserGuestModeEnabled": false, "BrowserAddProfileEnabled": false}' > $edge_policy;;
     chrome) mkdir -p "$(dirname $chrome_policy)"; echo '{"IncognitoModeAvailability": 1, "BrowserGuestModeEnabled": false, "BrowserAddPersonEnabled": false}' > $chrome_policy;;
 esac
@@ -114,4 +138,5 @@ echo "Date and time on this PC: $(date '+%A %-d %B %Y, %H:%M'). Is it right?"
 echo "The kiosk starts by itself at every sign-in and closes every browser but $title, for every account, until it is removed."
 echo 'If somebody ends the kiosk, it comes back within a minute.'
 echo "$title opens no private and no guest windows until then."
-echo "Next: the step for the browser in the guide ($title). The folder is $T/edge-extension."
+if [[ $own ]]; then echo "Next: the step for the browser in the guide ($title). The folder is $T/edge-extension."
+else echo 'The extension is in it already, there is nothing to pair. Next: restart this PC and sign in as a student.'; fi
