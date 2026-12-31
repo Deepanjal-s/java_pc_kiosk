@@ -74,9 +74,11 @@ foreach ($round in 'first sign-in', 'sign-in after a restart') {
     foreach ($k in Kiosk 'student') { & logoff $k.SessionId }; Check (Until 40 { (Kiosk 'student').Count -eq 0 }) "$round`: signed out"
     Stop-Process -Id $rdp.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 3
 }
+$b = Browser $chrome 'c3' @{ Credential = $cred }; Start-Sleep 8; Check (-not $b.HasExited) 'without the kiosk, Chrome of the student stays open'; Stop-Process -Id $b.Id -Force -ErrorAction SilentlyContinue
 Check (@(Get-ChildItem 'C:\Users\student\AppData\Local\LabControlStudentAgent\pending' -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0) 'closing without a class makes no records to send'
 Start-Process $shell.CreateShortcut("$desk\Copy pairing code.lnk").TargetPath; Start-Sleep 3; Check ("$(Get-Clipboard)".Trim() -eq $code) 'the second shortcut copies the pairing code'
 $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-String; Check ($LASTEXITCODE -eq 0 -and -not (Test-Path C:\WorkshopKiosk) -and -not (Test-Path $data) -and -not (Get-ScheduledTask -TaskName WorkshopKiosk -ErrorAction SilentlyContinue) -and -not (Test-Path "$desk\Workshop kiosk.lnk") -and -not (Get-Process $exe -ErrorAction SilentlyContinue)) 'remove takes everything away' $o.Trim()
+$b = Browser $chrome 'c4'; Start-Sleep 8; Check (-not $b.HasExited) 'after the removal, Chrome stays open'; Stop-Process -Id $b.Id -Force -ErrorAction SilentlyContinue
 $r = Setup '2'; Check ($r.code -eq 0 -and (Pcs).Count -eq 1 -and (Pcs)[0].Split(' ')[1] -eq $first[0].Split(' ')[1] -and (Pcs)[0].Split(' ')[2] -ne $first[0].Split(' ')[2]) 'removed and installed again: the same PC 2, with a new key'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-Null
 New-Item -ItemType Directory $data | Out-Null; 'x' | Set-Content "$data\supabase.local.properties"; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'not from this kit') 'settings of another kiosk are not overwritten'

@@ -10,7 +10,7 @@ try {
         if (-not (Test-Path -LiteralPath "$kit\$file") -or (Get-FileHash -LiteralPath "$kit\$file" -Algorithm SHA256).Hash -ne $sum) { Stop-Setup "A file on the USB stick is damaged or missing: $file. Copy the kit again." }
     }
     if (Get-ScheduledTask -TaskName LabControlStudentAgent -ErrorAction SilentlyContinue) { Stop-Setup 'Another kiosk is already installed on this PC. Call Deepanjal.' }
-    if (Get-Process LabControlStudentAgent -ErrorAction SilentlyContinue) { Stop-Setup 'The kiosk is running. Close it first: right-click its icon near the clock, or restart the PC.' }
+    if (Get-Process LabControlStudentAgent -ErrorAction SilentlyContinue) { Stop-Setup 'The kiosk is running. Close its black window first, then run this file again.' }
 
     $settings = "$kit\settings\school.properties"
     if (-not (Test-Path -LiteralPath $settings)) { Stop-Setup 'The file settings\school.properties is missing on the USB stick.' }
