@@ -100,6 +100,8 @@ timeout /t 5
     $closed = if ($browser -eq 'Edge') { 'chrome.exe' } else { 'msedge.exe' }
     Set-Content "$data\always-blocked.txt" $closed, 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'chromium.exe', 'arc.exe', 'ucbrowser.exe', 'duckduckgo.exe', 'waterfox.exe', 'librewolf.exe', 'maxthon.exe', 'avastbrowser.exe', 'avgbrowser.exe' -Encoding ascii
     Set-Content "$data\browser.txt" $browser -Encoding ascii
+    # The rules of a class leave Chrome open here, or this PC would have no browser.
+    if ($browser -eq 'Chrome') { Set-Content "$data\never-blocked.txt" 'chrome.exe' -Encoding ascii } else { Remove-Item "$data\never-blocked.txt" -ErrorAction SilentlyContinue }
     # If the PC used the other browser until now, that one gets its old values back, as in remove.ps1.
     $keys = @{ Edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; Chrome = 'HKLM:\SOFTWARE\Policies\Google\Chrome' }
     $policy = $keys[$other]; $before = "$data\$other-policies.txt"
