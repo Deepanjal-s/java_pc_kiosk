@@ -53,3 +53,33 @@ jobs:
           node --test kiosk/src/test/browser-extension/address.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node ci/edge.cjs "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" kiosk/browser-extension
+  ubuntu:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 780b7ddbfb6a0036a51a4cefd41a868285976ff3
+          path: kiosk
+      - name: Build the kit
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb xauth x11-utils jq libxtst6 libxi6 libxrender1 libfontconfig1 fonts-dejavu-core > /dev/null
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          bash ci/kit-ubuntu/build.sh kiosk "$RUNNER_TEMP/kit"
+      # Before the kit: both use the port of the kiosk, and the kit's rules allow no private windows.
+      - name: Real Chrome
+        run: |
+          npm install --ignore-scripts --no-save --no-audit --no-fund puppeteer-core@24
+          xvfb-run -a node ci/edge.cjs /opt/google/chrome/chrome "$RUNNER_TEMP/kit/edge-extension"
+      - name: Kit
+        if: ${{ !cancelled() }}
+        run: sudo CI=true JAVA_HOME="$JAVA_HOME_17_X64" bash ci/ubuntu-kit.sh "$RUNNER_TEMP/kit"
