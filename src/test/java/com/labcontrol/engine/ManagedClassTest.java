@@ -43,13 +43,25 @@ public class ManagedClassTest extends TestCase {
         assertTrue(blocked.contains("soffice.bin"));
         assertEquals("APPLIED", apply("ALLOWLIST", "[\"gedit\"]", true));
         assertFalse(blocked.contains("soffice.bin"));
-        assertEquals(18, blocked.size());
+        assertEquals(19, blocked.size());
     }
 
-    public void testUnknownAppsAndVisualStudioCodeStillFail() throws Exception {
+    public void testUnknownAppsStillFail() throws Exception {
         assertEquals("FAILED", apply("BLOCKLIST", "[\"game.exe\"]", true));
         assertEquals("FAILED", apply("BLOCKLIST", "[\"game\"]", false));
-        assertEquals("FAILED", apply("BLOCKLIST", "[\"code.exe\"]", false));
         assertTrue(blocked.isEmpty());
+    }
+
+    public void testVisualStudioCodeIsBlockedLikeOtherApps() throws Exception {
+        for (boolean windows : new boolean[] {true, false}) {
+            assertEquals("APPLIED", apply("BLOCKLIST", "[\"code.exe\"]", windows));
+            assertEquals(Set.of("code.exe"), blocked);
+            assertEquals("APPLIED", apply("ALLOWLIST", "[]", windows));
+            assertTrue(blocked.contains("code.exe"));
+            assertEquals("APPLIED", apply("ALLOWLIST", "[\"code.exe\"]", windows));
+            assertFalse(blocked.contains("code.exe"));
+        }
+        assertEquals("code.exe", RunningApps.name("/usr/share/code/code", false));
+        assertEquals("code.exe", RunningApps.name("C:\\Programs\\Microsoft VS Code\\Code.exe", true));
     }
 }

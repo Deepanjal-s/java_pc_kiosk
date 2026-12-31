@@ -10,6 +10,7 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 
 public final class StudentKioskWindow {
+    private final OneWindow only;
     private final ManagedClass kiosk = new ManagedClass();
     private final JFrame window = new JFrame("Lab Control Student Kiosk");
     private final JLabel status = new JLabel("No active class");
@@ -17,6 +18,10 @@ public final class StudentKioskWindow {
     private final JTextField roll = new JTextField(20);
     private final JTextField name = new JTextField(20);
     private final JButton join = new JButton("Join class");
+
+    public StudentKioskWindow(OneWindow only) {
+        this.only = only;
+    }
 
     public void show() {
         JPanel form = new JPanel(new GridLayout(0, 2, 8, 8));
@@ -34,16 +39,14 @@ public final class StudentKioskWindow {
         window.addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent event) {
-                if (tray != null) {
-                    window.setVisible(false);
-                } else {
-                    window.setState(Frame.ICONIFIED);
-                }
+                // Windows 11 hides new tray icons, so the window stays on the taskbar.
+                window.setState(Frame.ICONIFIED);
             }
         });
         join.addActionListener(event -> joinClass());
         installTray();
         new Timer(1000, event -> {
+            if (only.isAskedToShow()) bringBack();
             String current = kiosk.sessionStatus();
             if (!current.equals(lastStatus)) {
                 lastStatus = current;
@@ -72,17 +75,21 @@ public final class StudentKioskWindow {
         graphics.dispose();
         TrayIcon candidate = new TrayIcon(icon, "Lab Control - No active class");
         candidate.setImageAutoSize(true);
-        candidate.addActionListener(event -> SwingUtilities.invokeLater(() -> {
-            window.setVisible(true);
-            window.setState(Frame.NORMAL);
-            window.toFront();
-        }));
+        candidate.addActionListener(event -> SwingUtilities.invokeLater(this::bringBack));
         try {
             SystemTray.getSystemTray().add(candidate);
             tray = candidate;
         } catch (AWTException ignored) {
             // The taskbar remains available if Windows cannot show a tray icon.
         }
+    }
+
+    private void bringBack() {
+        window.setState(Frame.NORMAL);
+        // Windows does not let a program in the background simply take the front.
+        window.setAlwaysOnTop(true);
+        window.toFront();
+        window.setAlwaysOnTop(false);
     }
 
     private void joinClass() {
