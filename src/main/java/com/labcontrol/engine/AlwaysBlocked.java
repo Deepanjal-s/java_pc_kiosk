@@ -9,6 +9,16 @@ import java.util.Set;
 
 /** The apps this PC closes from the start of the kiosk on: one name per line, for example chrome.exe. */
 final class AlwaysBlocked {
+    /**
+     * Browsers the teacher's rules do not know. The file can name them too. Chromium runs as chrome.exe, Tor as
+     * firefox.exe, Opera GX as opera.exe, and Yandex and Coc Coc as browser.exe.
+     */
+    static final Set<String> OTHER_BROWSERS = Set.of("vivaldi.exe", "chromium.exe", "iexplore.exe", "arc.exe",
+            "ucbrowser.exe", "duckduckgo.exe", "browser.exe", "waterfox.exe", "librewolf.exe", "palemoon.exe",
+            "seamonkey.exe", "maxthon.exe", "zen.exe", "floorp.exe", "thorium.exe", "slimjet.exe", "falkon.exe",
+            "comet.exe", "dragon.exe", "whale.exe", "qqbrowser.exe", "360chrome.exe", "360se.exe",
+            "avastbrowser.exe", "avgbrowser.exe", "ccleanerbrowser.exe");
+
     private AlwaysBlocked() {}
 
     /** On Windows only administrators can change this folder. */
@@ -18,7 +28,7 @@ final class AlwaysBlocked {
                 : Path.of(shared, "LabControlStudentAgent", "always-blocked.txt");
     }
 
-    /** Without a file nothing is blocked before a class. Names the kiosk does not manage are skipped. */
+    /** Without a file nothing is blocked before a class. Names the kiosk does not know are skipped. */
     static Set<String> read(Path file, Set<String> managed) {
         if (!Files.isRegularFile(file)) return Set.of();
         Set<String> names = new HashSet<>();
@@ -26,7 +36,7 @@ final class AlwaysBlocked {
             for (String line : Files.readAllLines(file)) {
                 String name = line.replace("\uFEFF", "").strip().toLowerCase(Locale.ROOT);
                 if (name.isEmpty() || name.startsWith("#")) continue;
-                if (managed.contains(name)) names.add(name);
+                if (managed.contains(name) || OTHER_BROWSERS.contains(name)) names.add(name);
                 else System.err.println("always-blocked.txt: this app is not known: " + name);
             }
         } catch (IOException e) {

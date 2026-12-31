@@ -85,6 +85,140 @@ public class SupabaseServiceTest extends TestCase {
         server.stop(0);
     }
 
+    /** Answers every connection with the same bytes and keeps it open. */
+    private static java.net.ServerSocket answering(String answer) throws java.io.IOException {
+        var server = new java.net.ServerSocket(0, 8, java.net.InetAddress.getLoopbackAddress());
+        Thread worker = new Thread(() -> {
+            try {
+                while (true) {
+                    var socket = server.accept();
+                    var in = socket.getInputStream();
+                    var head = new StringBuilder();
+                    while (head.indexOf("\r\n\r\n") < 0) head.append((char) in.read());
+                    var length = java.util.regex.Pattern.compile("(?i)content-length: (\\d+)").matcher(head);
+                    if (length.find()) in.readNBytes(Integer.parseInt(length.group(1)));
+                    socket.getOutputStream().write(answer.getBytes(StandardCharsets.US_ASCII));
+                }
+            } catch (java.io.IOException ignored) {
+                // The test is over.
+            }
+        });
+        worker.setDaemon(true);
+        worker.start();
+        return server;
+    }
+
+    private static SupabaseService unregistered(String scheme, java.net.ServerSocket server, java.nio.file.Path folder) {
+        return new SupabaseService(URI.create(scheme + "://127.0.0.1:" + server.getLocalPort()), "test",
+                folder.resolve("pc.properties"), folder.resolve("spool"));
+    }
+
+    public void testAWrongPcClockIsCorrectedWithTheTimeOfTheServer() throws Exception {
+        for (long hours : new long[] {-5, 0, 5}) {
+            var folder = Files.createTempDirectory("kiosk-clock-test");
+            var date = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(
+                    java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).plusHours(hours));
+            try (var server = answering("HTTP/1.1 200 OK\r\nDate: " + date + "\r\nContent-Length: 2\r\n\r\n{}")) {
+                var service = unregistered("http", server, folder);
+                service.control("kiosk_join_student", java.util.Map.of());
+                service.logActivity("2", "Edge", "msedge.exe", "OPENED");
+                service.stopWriter();
+                try (var files = Files.list(folder.resolve("spool"))) {
+                    long saved = new ObjectMapper().readTree(files.findFirst().orElseThrow().toFile())
+                            .path("fields").path("timestamp").asLong();
+                    long expected = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(hours);
+                    assertTrue("off by " + (saved - expected), Math.abs(saved - expected) < 10_000);
+                }
+            }
+        }
+    }
+
+    public void testALineThatDropsInTheMiddleOfAnAnswerEndsTheCall() throws Exception {
+        var folder = Files.createTempDirectory("kiosk-stall-test");
+        try (var server = answering("HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{")) {
+            var service = unregistered("http", server, folder);
+            var ended = new LinkedBlockingQueue<String>();
+            Thread call = new Thread(() -> {
+                try { ended.add(service.control("kiosk_heartbeat", java.util.Map.of()).toString()); }
+                catch (Exception e) { ended.add(e.getMessage()); }
+            });
+            call.setDaemon(true);
+            call.start();
+            assertEquals("No connection to the server. Check the internet and try again.", ended.poll(20, TimeUnit.SECONDS));
+            service.stopWriter();
+        }
+    }
+
+    /** For a PC whose clock is wrong by months every certificate is out of date. */
+    public void testWithoutASecureConnectionTheClockIsNamed() throws Exception {
+        var folder = Files.createTempDirectory("kiosk-secure-test");
+        var store = folder.resolve("server.p12");
+        char[] word = "made-up".toCharArray();
+        assertEquals(0, new ProcessBuilder(java.nio.file.Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
+                "-genkeypair", "-keyalg", "EC", "-dname", "CN=127.0.0.1", "-startdate", "-800d", "-validity", "30",
+                "-keystore", store.toString(), "-storepass", "made-up").redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor());
+        var keys = javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
+        keys.init(java.security.KeyStore.getInstance(store.toFile(), word), word);
+        var secure = javax.net.ssl.SSLContext.getInstance("TLS");
+        secure.init(keys.getKeyManagers(), null, null);
+        var server = com.sun.net.httpserver.HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setHttpsConfigurator(new com.sun.net.httpserver.HttpsConfigurator(secure));
+        server.start();
+        var service = new SupabaseService(URI.create("https://127.0.0.1:" + server.getAddress().getPort()), "test",
+                folder.resolve("pc.properties"), folder.resolve("spool"));
+        try {
+            service.publicCall("verify_student_class_pin", java.util.Map.of());
+            fail("There is no secure connection");
+        } catch (java.io.IOException e) {
+            assertEquals("No secure connection to the server. Check the date and time of this PC.", e.getMessage());
+        } finally {
+            service.stopWriter();
+            server.stop(0);
+        }
+    }
+
+    /** What a power cut or a refused record leaves behind must not hold up the others. Names keep their letters. */
+    public void testBrokenFilesAndOneRefusedRecordDoNotStopTheRest() throws Exception {
+        var folder = Files.createTempDirectory("kiosk-broken-test");
+        Files.writeString(folder.resolve("1-half.tmp"), "{\"kind\":\"usa");
+        Files.writeString(folder.resolve("1-half.json"), "{\"kind\":\"usa");
+        Files.writeString(folder.resolve("1-empty.json"), "");
+        String name = "\u0C38\u0C40\u0C24 \u0938\u0940\u0924\u093E";
+        var calls = new AtomicInteger();
+        var saved = new LinkedBlockingQueue<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            JsonNode body = new ObjectMapper().readTree(exchange.getRequestBody());
+            boolean signIn = exchange.getRequestURI().getPath().startsWith("/auth/"), refuse = false;
+            if (!signIn) calls.incrementAndGet();
+            for (JsonNode event : body.path("p_events")) refuse |= event.path("fields").path("app_name").asText().equals("bad");
+            if (!refuse) for (JsonNode event : body.path("p_events")) saved.add(event.path("fields").path("student_name").asText());
+            byte[] answer = "{\"access_token\":\"token\",\"expires_in\":3600}".getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(refuse ? 403 : 200, answer.length);
+                exchange.getResponseBody().write(answer);
+            }
+        });
+        // The records are written while the server is away, then the kiosk starts again.
+        var offline = new SupabaseService(URI.create("http://127.0.0.1:9"), "test", "kiosk@example.invalid", "test", folder);
+        offline.stopWriter();
+        for (String app : new String[] {"good", "bad", "good"}) offline.addClassUsage("A", app, "web:a", name, "1", "s");
+        server.start();
+        var service = new SupabaseService(URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+                "test", "kiosk@example.invalid", "test", folder);
+        try {
+            assertEquals(name, saved.poll(10, TimeUnit.SECONDS));
+            assertEquals(name, saved.poll(10, TimeUnit.SECONDS));
+            Thread.sleep(300);
+            assertEquals("together, then one by one", 4, calls.get());
+            assertTrue(hasRejected(folder));
+        } finally {
+            service.stopWriter();
+            server.stop(0);
+        }
+    }
+
     private static boolean hasRejected(java.nio.file.Path spool) throws java.io.IOException {
         try (var files = Files.list(spool)) {
             return files.anyMatch(path -> path.toString().endsWith(".rejected"));
