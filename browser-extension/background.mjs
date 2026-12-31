@@ -34,7 +34,7 @@ function sync() {
       if (!response.ok) throw new Error('Browser policy unavailable');
       const policy = await response.json();
       await apply(policy.leaseMs > 0
-        ? {...policy, expires: Date.now() + Math.min(120000, policy.leaseMs)} : null);
+        ? {...policy, expires: Date.now() + Math.min(300000, policy.leaseMs)} : null);
     } catch {
       const {policy} = await chrome.storage.session.get('policy');
       if (!policy || Date.now() >= policy.expires) await apply(null);

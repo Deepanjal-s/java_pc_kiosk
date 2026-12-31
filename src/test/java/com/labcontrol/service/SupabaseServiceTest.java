@@ -63,11 +63,13 @@ public class SupabaseServiceTest extends TestCase {
             assertEquals("register null", keys.take());
             assertEquals("register null", keys.take());
             service.logActivity("2", "Edge", "msedge.exe", "OPENED");
+            service.sendNow();
             assertEquals("event " + key, keys.poll(10, TimeUnit.SECONDS));
 
             // An event the server refuses is put aside. It must not hold up the next ones.
             refused.set(true);
             service.logActivity("2", "Edge", "msedge.exe", "OPENED");
+            service.sendNow();
             for (int i = 0; i < 100 && !hasRejected(spool); i++) Thread.sleep(100);
             assertTrue(hasRejected(spool));
         } finally {
@@ -101,7 +103,7 @@ public class SupabaseServiceTest extends TestCase {
         }
     }
 
-    public void testVisitIsSavedInBothListsWithAddressTitleAndTime() throws Exception {
+    public void testVisitIsSavedOnceWithAddressTitleAndTime() throws Exception {
         var folder = Files.createTempDirectory("kiosk-visit-test");
         // Nothing listens on this port, so the events stay in the folder.
         var service = new SupabaseService(URI.create("http://127.0.0.1:9"), "test", "kiosk@example.invalid", "test", folder);
@@ -126,7 +128,43 @@ public class SupabaseServiceTest extends TestCase {
         }
         Files.deleteIfExists(folder);
         java.util.Collections.sort(kinds);
-        assertEquals(java.util.List.of("blocked activity", "opened activity", "opened usage"), kinds);
+        assertEquals(java.util.List.of("blocked activity", "opened usage"), kinds);
+    }
+
+    public void testRecordsAreCollectedAndSentTogether() throws Exception {
+        var folder = Files.createTempDirectory("kiosk-batch-test");
+        var sizes = new LinkedBlockingQueue<Integer>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/auth/v1/token", exchange -> {
+            byte[] response = "{\"access_token\":\"token\",\"expires_in\":3600}".getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
+        server.createContext("/rest/v1/rpc/record_kiosk_events", exchange -> {
+            try (exchange) {
+                sizes.add(new ObjectMapper().readTree(exchange.getRequestBody()).path("p_events").size());
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        server.start();
+        var service = new SupabaseService(URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+                "test", "kiosk@example.invalid", "test", folder);
+        try {
+            Thread.sleep(500);
+            for (int i = 0; i < 40; i++) service.logActivity("PC-1", "Notepad", "notepad.exe", "OPENED");
+            assertNull("nothing is sent one by one", sizes.poll(2, TimeUnit.SECONDS));
+            service.sendNow();
+            assertEquals(Integer.valueOf(32), sizes.poll(8, TimeUnit.SECONDS));
+            assertEquals(Integer.valueOf(8), sizes.poll(8, TimeUnit.SECONDS));
+            for (int i = 0; i < 100 && directoryHasEntries(folder); i++) Thread.sleep(50);
+        } finally {
+            service.stopWriter();
+            server.stop(0);
+        }
+        assertFalse(directoryHasEntries(folder));
+        Files.deleteIfExists(folder);
     }
 
     public void testDiskQueueReplaysSameEventAfterRestart() throws Exception {
@@ -154,6 +192,7 @@ public class SupabaseServiceTest extends TestCase {
         try {
             service = new SupabaseService(url, "test", "kiosk@example.invalid", "test", folder);
             service.logActivity("PC-1", "Notepad", "notepad.exe", "OPENED");
+            service.sendNow();
             JsonNode original = received.poll(8, TimeUnit.SECONDS);
             assertNotNull(original);
             service.stopWriter();

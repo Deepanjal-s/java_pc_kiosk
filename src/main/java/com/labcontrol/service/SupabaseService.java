@@ -23,11 +23,17 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 public final class SupabaseService {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private static final int MAX_ATTEMPTS = 3;
-    private static final int SEEN_SECONDS = 30;
+    /** Without a class. In a class the check of the class rules says the same. */
+    private static final int SEEN_SECONDS = 300;
+    /** Records are collected and sent together. They wait on the disk, so nothing is lost when the PC is switched off. */
+    private static final int SEND_SECONDS = 45;
+    private static final int MAX_BATCH = 32;
     private static final String VERSION = "1.0.0";
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -51,6 +57,8 @@ public final class SupabaseService {
     private volatile String token;
     private volatile PcRegistration pc;
     private long tokenExpiresAt;
+    private volatile long lastSignal = System.nanoTime() - TimeUnit.SECONDS.toNanos(SEEN_SECONDS);
+    private final Semaphore sendNow = new Semaphore(0);
 
     private SupabaseService(Configuration configuration) {
         this.configuration = configuration;
@@ -149,7 +157,7 @@ public final class SupabaseService {
         try {
             while (true) {
                 PcRegistration current = pc;
-                if (current != null) {
+                if (current != null && System.nanoTime() - lastSignal >= TimeUnit.SECONDS.toNanos(SEEN_SECONDS)) {
                     try {
                         JsonNode answer = control("kiosk_pc_seen", Map.of());
                         if (answer.path("registered").isBoolean() && !answer.path("registered").asBoolean() && pc == current) {
@@ -157,10 +165,10 @@ public final class SupabaseService {
                             pc = null;
                         }
                     } catch (IOException e) {
-                        // The next try is in half a minute.
+                        // The next try is in 15 seconds.
                     }
                 }
-                Thread.sleep(SEEN_SECONDS * 1000L);
+                Thread.sleep(15_000);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -266,17 +274,19 @@ public final class SupabaseService {
         enqueue("activity", fields);
     }
 
-    /** Saves an opened or blocked page. The address and the title can be missing. */
+    /** Saves an opened page as usage and a blocked page as activity. The address and the title can be missing. */
     public void logClassVisit(String pcName, String domain, String action, String address, String title, long visitedAt,
                               String classCode, String studentId, String studentName, String sessionId) {
         Map<String, String> page = new HashMap<>(Map.of("class_code", classCode, "app_name", domain,
                 "process_name", "web:" + domain, "student_id", studentId, "student_session_id", sessionId));
         if (address != null) page.put("page_url", address);
         if (title != null) page.put("page_title", title);
-        Map<String, String> activity = new HashMap<>(page);
-        activity.putAll(Map.of("pc_name", pcName, "action", action));
-        enqueue("activity", activity, visitedAt);
-        if (!action.equals("OPENED")) return;
+        if (!action.equals("OPENED")) {
+            Map<String, String> activity = new HashMap<>(page);
+            activity.putAll(Map.of("pc_name", pcName, "action", action));
+            enqueue("activity", activity, visitedAt);
+            return;
+        }
         Map<String, String> usage = new HashMap<>(page);
         usage.putAll(Map.of("student_log", "Opened " + domain, "student_name", studentName));
         enqueue("usage", usage, visitedAt);
@@ -336,13 +346,19 @@ public final class SupabaseService {
         }
     }
 
-    private void drainSpool() throws InterruptedException {
+    /** Sends the waiting records without waiting for the next round, for example at the end of a class. */
+    public void sendNow() {
+        sendNow.release();
+    }
+
+    /** Returns true if more records can be waiting. */
+    private boolean drainSpool() throws InterruptedException {
         Path folder = configuration.spool();
-        if (!Files.isDirectory(folder)) return;
+        if (!Files.isDirectory(folder)) return false;
         try {
             List<Path> paths;
             try (var files = Files.list(folder)) {
-                paths = files.filter(path -> path.toString().endsWith(".json")).sorted().limit(32).toList();
+                paths = files.filter(path -> path.toString().endsWith(".json")).sorted().limit(MAX_BATCH).toList();
             }
             List<Event> events = new ArrayList<>();
             List<Path> valid = new ArrayList<>();
@@ -356,10 +372,11 @@ public final class SupabaseService {
                     Files.move(path, path.resolveSibling(path.getFileName() + ".rejected"), StandardCopyOption.REPLACE_EXISTING);
                 }
             }
-            if (events.isEmpty()) return;
+            if (events.isEmpty()) return !paths.isEmpty();
             Delivery delivery = write(events);
             if (delivery == Delivery.ACCEPTED) {
                 for (Path path : valid) Files.deleteIfExists(path);
+                return paths.size() == MAX_BATCH;
             } else if (delivery == Delivery.REJECTED) {
                 for (int i = 0; i < events.size(); i++) {
                     Path path = valid.get(i);
@@ -369,21 +386,23 @@ public final class SupabaseService {
                             if (Files.exists(path)) Files.move(path, path.resolveSibling(path.getFileName() + ".rejected"),
                                     StandardCopyOption.REPLACE_EXISTING);
                         }
-                        case RETRY -> { return; }
+                        case RETRY -> { return false; }
                     }
                 }
+                return paths.size() == MAX_BATCH;
             }
         } catch (IOException e) {
             System.err.println("Could not read or acknowledge kiosk offline activity.");
         }
+        return false;
     }
 
     private void writePending() {
         try {
             while (!Thread.currentThread().isInterrupted()) {
                 if (configuration.spool() != null) {
-                    drainSpool();
-                    Thread.sleep(1000);
+                    if (drainSpool()) continue;
+                    if (sendNow.tryAcquire(SEND_SECONDS, TimeUnit.SECONDS)) sendNow.drainPermits();
                     continue;
                 }
                 List<Event> batch = new ArrayList<>(32);
@@ -481,6 +500,7 @@ public final class SupabaseService {
             String accessToken = token;
             HttpResponse<String> response = post("/rest/v1/rpc/" + operation, values, accessToken, true);
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                lastSignal = System.nanoTime();
                 return response.body().isBlank() ? JSON.nullNode() : JSON.readTree(response.body());
             }
             if (response.statusCode() != 401 || attempt == 1) {

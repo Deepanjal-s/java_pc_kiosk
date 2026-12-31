@@ -64,8 +64,8 @@ public class ManagedClassTest extends TestCase {
 
     public void testVisitLimitsLengthAndTime() {
         var visit = visit("example.org", "https://example.org/" + "a".repeat(3000), "\uD83D\uDE00".repeat(400), 99_000);
-        assertEquals(2000, visit.address().length());
-        assertEquals(300, visit.title().codePointCount(0, visit.title().length()));
+        assertEquals(500, visit.address().length());
+        assertEquals(150, visit.title().codePointCount(0, visit.title().length()));
         assertEquals("a time in the future is not believed", 100_000, visit("example.org", null, null, 100_001).time());
         assertEquals("nor one long ago", 100_000, visit("example.org", null, null, 1).time());
     }

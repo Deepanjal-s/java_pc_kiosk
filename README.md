@@ -217,6 +217,13 @@ apps that `--student` closes from its start on, also before a student signs in: 
 `chrome.exe`. Only administrators should be able to change the file. During a class the teacher's rules are added.
 Without a class nothing is logged and nothing is sent. Without the file nothing is blocked before a class.
 
+### Calls and rows
+
+Made for schools on Supabase's free plan. In a class a PC checks the rules every 2 minutes and sends its
+records together every 45 seconds. Without a class it says every 5 minutes that it is on. An opened page is one
+row in `usage_logs`, a blocked page one row in `pc_activity_logs`. The same page counts again after 5 minutes.
+Addresses are cut at 500 characters and titles at 150.
+
 ### Verification
 
 1. Run `mvn test` for the monitor helpers and local HTTP retry and payload test.
@@ -330,8 +337,8 @@ purged. Verify a second teacher sees only their own class and cache.
    and remain operator-provided identities. No roster verification is enabled.
 5. Use the dashboard to block or unblock a supported executable such as
    `notepad.exe`. Student overrides take precedence over device overrides,
-   then class-wide rules. The Java client checks every 10 seconds and sends
-   its policy acknowledgement on the next heartbeat. Start the interactive
+   then class-wide rules. The Java client checks every 2 minutes and sends
+   its policy acknowledgement a few seconds after a change. Start the interactive
    client in the student's account for managed enforcement. A background
    service can continue using its existing local baseline policy. Allowlist
    mode restricts the managed application inventory. Explicit unblock rules
@@ -395,7 +402,7 @@ to the Windows kiosk profile because queued records can include student data.
    options and paste the pairing token. Clear the clipboard afterward.
 3. Launch the Java kiosk from the same PowerShell session and join a test
    class. In the teacher dashboard's **Website policy** section, block
-   `example.org` for all computers. Give the kiosk and browser up to 45 seconds
+   `example.org` for all computers. Give the kiosk and browser up to 3 minutes
    to refresh, then navigate to that domain. Repeat with **Unblock** and after
    ending the class. Verify the `example.org` activity rows with **Sync Latest Activity**.
 4. Use institution-managed installation and pairing for deployment. A test
