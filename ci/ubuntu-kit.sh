@@ -29,16 +29,16 @@ as sudo -n true 2> /dev/null; [ $? != 0 ]; check $? 'the made-up student has no 
 running() { find /proc -maxdepth 2 -path '/proc/[0-9]*/exe' -user student -lname "$1" 2> /dev/null | cut -d/ -f3; }
 kiosks() { running "$app/runtime/bin/java*"; }
 kiosk_on() { [ -n "$(kiosks)" ]; }; kiosk_off() { ! kiosk_on; }
-file_of() { case $1 in chrome) echo '*/chrome';; edge) echo '*/msedge';; firefox) echo '*/firefox*';; esac; }
+file_of() { case $1 in chrome) echo '*/chrome';; edge) echo '*/msedge';; firefox) echo '/[!o]*/firefox*';; workshop) echo "$app/firefox/firefox*";; esac; }   # the kit's own Firefox is under /opt
 open() { [ -n "$(running "$(file_of "$1")")" ]; }; ended() { ! kill -0 "$@" 2> /dev/null; }
 browse() {
     local folder; folder=$(as mktemp -d /home/student/profile-XXXXXX); local more=(--headless=new --no-sandbox --disable-gpu --remote-debugging-port=0 --no-first-run "--user-data-dir=$folder" about:blank)
-    case $1 in chrome) as google-chrome "${more[@]}" ;; edge) as microsoft-edge "${more[@]}" ;; firefox) as firefox --headless --no-remote --profile "$folder" about:blank ;; esac > "$school/$1" 2>&1 &
+    case $1 in chrome) as google-chrome "${more[@]}" ;; edge) as microsoft-edge "${more[@]}" ;; firefox) as firefox --headless --no-remote --profile "$folder" about:blank ;; workshop) as $app/firefox.sh --headless --no-remote --profile "$folder" about:blank ;; esac > "$school/$1" 2>&1 &
 }
 # Opens all three browsers as the student. The named ones must stay open, the others must be killed (137), not just crash.
 only() {   # <what> [browser that stays open...]
-    local what=$1 b end; declare -A pid; shift; for b in chrome edge firefox; do browse $b; pid[$b]=$!; done; sleep "${stay:-8}"
-    for b in chrome edge firefox; do
+    local what=$1 b end; declare -A pid; shift; local all="chrome edge firefox"; [[ " $* " == *" workshop "* ]] && all+=" workshop"; for b in $all; do browse $b; pid[$b]=$!; done; sleep "${stay:-8}"
+    for b in $all; do
         if [[ " $* " == *" $b "* ]]; then ! ended ${pid[$b]} && open $b; check $? "$what: $b stays open" "$(tail -n 2 "$school/$b")"
         else end=open; within 15 ended ${pid[$b]} && { wait ${pid[$b]}; end=$?; }; [ $end = 137 ] && ! open $b; check $? "$what: $b is closed" "end: $end"; fi
         running "$(file_of $b)" | xargs -r kill -9 2> /dev/null
@@ -56,7 +56,7 @@ rules_of() {
     case $1 in
         chrome) jq -s add /etc/opt/chrome/policies/managed/*.json | jq -e '.IncognitoModeAvailability == 1 and .BrowserGuestModeEnabled == false' ;;
         edge) jq -s add /etc/opt/edge/policies/managed/*.json | jq -e '.InPrivateModeAvailability == 1 and .BrowserGuestModeEnabled == false' ;;
-        firefox) jq -e '.policies.DisablePrivateBrowsing == true' /etc/firefox/policies/policies.json ;;
+        firefox) [ ! -e /etc/firefox/policies/policies.json ] && jq -e '.policies.DisablePrivateBrowsing == true' $app/firefox/distribution/policies.json ;;
     esac > /dev/null 2>&1
 }
 
@@ -104,7 +104,7 @@ window() { as DISPLAY=:5 XAUTHORITY=/run/user/$uid/screen-key xwininfo -root -tr
 seen() { [ "$(tail -n 1 $school/seen.txt 2> /dev/null)" = true ]; }
 back() {   # <what> <how>: the student ends the kiosk, and it is measured how long it stays away
     local old gone=no start; old=$(kiosks); [ -n "$old" ] || { check 1 "$1" 'no kiosk was running'; return; }
-    if [ "$2" = kill ]; then as kill -9 $old; else as systemctl --user stop "$(sed 's|.*/||;1q' "/proc/$(head -n 1 <<< "$old")/cgroup")"; fi 2> $school/end
+    if [ "$2" = kill ]; then as kill -9 $old; elif [ "$2" = exit ]; then as systemctl --user exit; else as systemctl --user stop "$(sed 's|.*/||;1q' "/proc/$(head -n 1 <<< "$old")/cgroup")"; fi 2> $school/end
     within 10 ended $old && gone=yes; start=$SECONDS
     [ $gone = yes ] && within 60 kiosk_on; check $? "$1" "gone=$gone, back after $((SECONDS - start)) s $(< $school/end)"
 }
@@ -118,6 +118,7 @@ for round in 'first sign-in' 'sign-in after a restart'; do
         within 30 seen; check $? 'the running kiosk tells the server that PC 2 is on'
         back 'the student kills the kiosk, it comes back within 60 seconds' kill
         within 30 reached; back 'the student stops it through their own user manager, it comes back within 60 seconds' stop
+        within 30 reached; back 'the student ends their whole user manager, it comes back within 60 seconds' exit
         sleep 15; [ "$(kiosks | wc -l)" = 1 ]; check $? 'only one kiosk runs afterwards' "$(kiosks)"
         only 'after it came back' edge
         old=$(kiosks); setup --number 2 --browser edge; new_kiosk() { [ -n "$(kiosks)" ] && [ "$(kiosks)" != "$old" ]; }; [ $code = 0 ] && within 60 new_kiosk; check $? 'setup closes a running kiosk by itself, and it comes back' "$([ $code = 0 ] || echo "$text")"
@@ -129,7 +130,7 @@ done
 # The removal while the student is signed in and one made-up record waits.
 wait=/home/student/.kiosk/pending/madeup; as mkdir -p $wait; as sh -c "echo '{}' > $wait/x.json"; remove
 [[ $text == *'1 record'*' of this PC '*' not sent yet'* ]] && [ -e $wait/x.json ]; check $? 'the removal says how many records wait' "$text"
-left() { find /opt /etc /usr/local /usr/share/applications /var/lib /home/student /run/systemd -iname '*workshop*kiosk*' 2> /dev/null; systemctl cat $service 2> /dev/null; kiosks; }
+left() { find /opt /etc /usr/local /usr/share/applications /usr/local/share/applications /etc/apparmor.d /var/lib /home/student /run/systemd -iname '*workshop*kiosk*' 2> /dev/null; systemctl cat $service 2> /dev/null; kiosks; }
 [ $code = 0 ] && [ -z "$(left)" ]; check $? 'remove takes everything away' "$(left)"
 [ "$(rules)" = "$rules_before" ]; check $? 'the browsers have their old rules again' "$(diff <(echo "$rules_before") <(rules))"
 stay=70 only 'a minute after the removal' chrome edge firefox; [ -z "$(left)" ]; check $? 'a minute after the removal nothing has come back' "$(left)"
@@ -137,7 +138,12 @@ stay=70 only 'a minute after the removal' chrome edge firefox; [ -z "$(left)" ];
 for b in chrome firefox; do
     setup --number 2 --browser $b; [ $code = 0 ] && [ "$(pcs | wc -l)" = 1 ] && [ "$(pcs | cut -d' ' -f2)" = "$(cut -d' ' -f2 <<< "$first")" ] && [ "$(pcs | cut -d' ' -f3)" != "$(cut -d' ' -f3 <<< "$first")" ]; check $? "with $b, removed and installed again: the same PC 2, with a new key" "$([ $code = 0 ] || echo "$text")"; [ $code = 0 ] || continue
     pairing=$(cat $data/pairing-code.txt); within 60 reached; check $? "with $b: the kiosk starts in the open session"
-    only "with $b" $b
+    only "with $b" ${b/firefox/workshop}
+    if [ $b = firefox ]; then
+        browse workshop; loaded() { cat /home/student/profile-*/extensions.json 2> /dev/null | jq -se 'any(.[].addons[]; .id == "kiosk@pragament.local" and .active)' > /dev/null; }
+        within 30 loaded; check $? "with firefox: the extension is in it and switched on"; running "$(file_of workshop)" | xargs -r kill -9 2> /dev/null
+        for p in firefox firefox_firefox workshop-firefox; do grep -q "^Exec=$app/firefox.sh" /usr/local/share/applications/$p.desktop || break; done; check $? 'with firefox: the icons open the Firefox of the kit'
+    fi
     rules_of $b; check $? "with $b: no private and no guest windows"
     remove; [ $code = 0 ] && [ -z "$(left)" ] && [ "$(rules)" = "$rules_before" ]; check $? "with $b: remove takes everything away" "$text $(diff <(echo "$rules_before") <(rules))"
 done
