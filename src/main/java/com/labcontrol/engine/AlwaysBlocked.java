@@ -3,6 +3,7 @@ package com.labcontrol.engine;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -17,13 +18,19 @@ final class AlwaysBlocked {
             "ucbrowser.exe", "duckduckgo.exe", "browser.exe", "waterfox.exe", "librewolf.exe", "palemoon.exe",
             "seamonkey.exe", "maxthon.exe", "zen.exe", "floorp.exe", "thorium.exe", "slimjet.exe", "falkon.exe",
             "comet.exe", "dragon.exe", "whale.exe", "qqbrowser.exe", "360chrome.exe", "360se.exe",
-            "avastbrowser.exe", "avgbrowser.exe", "ccleanerbrowser.exe", "epiphany.exe", "konqueror.exe", "midori.exe");
+            "avastbrowser.exe", "avgbrowser.exe", "ccleanerbrowser.exe", "epiphany.exe", "konqueror.exe", "midori.exe",
+            "other-firefox.exe");
+    /** The Firefox the workshop kit brings to Linux. It has the extension; other-firefox.exe stands for every other one. */
+    private static final String OWN_FIREFOX = "/opt/workshop-kiosk/firefox/";
 
     private AlwaysBlocked() {}
 
     /** The name on the list for a program on Linux. Chromium's own file is called chrome there. */
-    static String onLinux(String path) {
+    static String onLinux(String path, String... arguments) {
         String name = RunningApps.name(path, false);
+        // In safe mode Firefox leaves its extensions out.
+        if (name.equals("firefox.exe") && (!path.startsWith(OWN_FIREFOX)
+                || Arrays.stream(arguments).anyMatch(argument -> argument.matches("--?safe-mode")))) return "other-firefox.exe";
         if (name.equals("chrome.exe") && path.toLowerCase(Locale.ROOT).contains("/chromium")) return "chromium.exe";
         if (name.startsWith("vivaldi")) return "vivaldi.exe";
         return OTHER_BROWSERS.contains(name + ".exe") ? name + ".exe" : name;

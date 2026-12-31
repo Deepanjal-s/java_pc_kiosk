@@ -385,7 +385,7 @@ public final class ManagedClass implements AutoCloseable {
     private String managedName(ProcessHandle process) {
         var metadata = process.info();
         if (!user.equalsIgnoreCase(metadata.user().orElse("")) || metadata.command().isEmpty()) return null;
-        String other = AlwaysBlocked.onLinux(metadata.command().get());
+        String other = AlwaysBlocked.onLinux(metadata.command().get(), metadata.arguments().orElse(new String[0]));
         if (!AppControl.isWindows() && alwaysBlocked.contains(other)) return other;
         return RunningApps.name(process)
                 .filter(name -> managed(AppControl.isWindows()).contains(name) || alwaysBlocked.contains(name)).orElse(null);
