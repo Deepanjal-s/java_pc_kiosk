@@ -84,7 +84,7 @@ jobs:
           xvfb-run -a node ci/edge.cjs /opt/google/chrome/chrome "$RUNNER_TEMP/kit/edge-extension"
       - name: Kit
         if: ${{ !cancelled() }}
-        run: sudo CI=true JAVA_HOME="$JAVA_HOME_17_X64" bash ci/ubuntu-kit.sh "$RUNNER_TEMP/kit"
+        run: sudo env CI=true JAVA_HOME="$JAVA_HOME_17_X64" bash ci/ubuntu-kit.sh "$RUNNER_TEMP/kit"
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-22.04'
         with:
@@ -118,7 +118,7 @@ jobs:
         run: |
           sudo apt-get install -y -qq --no-install-recommends openbox xdotool iptables x11-xserver-utils > /dev/null
           npm install --ignore-scripts --no-save --no-audit --no-fund puppeteer-core@24
-          sudo CI=true JAVA_HOME="$JAVA_HOME_17_X64" PATH="$PATH" bash ci/ubuntu-class.sh "$RUNNER_TEMP/kit" ${{ matrix.browser }}
+          sudo env CI=true JAVA_HOME="$JAVA_HOME_17_X64" PATH="$PATH" bash ci/ubuntu-class.sh "$RUNNER_TEMP/kit" ${{ matrix.browser }}
   others:
     strategy:
       fail-fast: false
@@ -144,4 +144,4 @@ jobs:
       - name: Other browsers
         run: |
           sudo apt-get install -y -qq --no-install-recommends openbox flatpak x11-xserver-utils > /dev/null
-          sudo CI=true JAVA_HOME="$JAVA_HOME_17_X64" bash ci/ubuntu-others.sh "$RUNNER_TEMP/kit"
+          sudo env CI=true JAVA_HOME="$JAVA_HOME_17_X64" bash ci/ubuntu-others.sh "$RUNNER_TEMP/kit"
