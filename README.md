@@ -133,7 +133,22 @@ The background agent logs PC activity. Student usage is started from the CLI.
    Run [the deployed schema checks](supabase/verify-deployed-kiosk.sql) after
    all three migrations. Expect five passing checks. These checks inspect privileges
    and RLS metadata. Complete the live sign-in and activity checks below as well.
-3. In **Authentication → Users**, create a dedicated, confirmed email/password
+   Then apply the later files of `supabase/migrations` in the order of their names,
+   up to [PC registration](supabase/migrations/20261231000000_pc_registration.sql).
+3. **PCs register themselves.** Install the kiosk with only the project URL and the
+   publishable key, then give the PC its number: run the program with
+   `--register 2` as an administrator, or type the number in the window that opens
+   at the first start. The dashboard lists it under **Registered computers**.
+   - The PC sends its number, an id made from the ids of Windows and the mainboard,
+     and a random key it made itself. The database stores only hashes of the last two.
+     The number and the key are kept in `%ProgramData%\LabControlStudentAgent\pc.properties`.
+     Never copy that file to another PC.
+   - Registering again on the same PC, also after installing again, updates its entry.
+     A number that another computer uses is refused. The teacher can free it in the dashboard.
+   - The publishable key is public. Anyone who has it can register a PC, up to 200 in
+     total. Such a PC can read no logs.
+4. **Only for the older setup, with a login for each PC:**
+   in **Authentication → Users**, create a dedicated, confirmed email/password
    account for each kiosk. Copy its UUID. Keep the quiz app's sign-up settings
    as configured. The enrollment table controls access to the kiosk functions.
    In SQL Editor, enroll it with the kiosk's Windows `COMPUTERNAME` and the
@@ -144,8 +159,8 @@ insert into kiosk_private.kiosks (user_id, pc_name, class_codes)
 values ('REPLACE-WITH-AUTH-USER-UUID', 'LAB-PC-01', array['576107']);
 ```
 
-4. Copy the project URL and the publishable API key from the project's
-   dashboard. Configure the kiosk account locally using the settings below.
+5. Copy the project URL and the publishable API key from the project's
+   dashboard into the settings below.
 
 | Table | Columns |
 | --- | --- |
@@ -168,8 +183,8 @@ variables before properties values.
 | --- | --- |
 | `SUPABASE_URL` | HTTPS project URL, such as `https://project-ref.supabase.co` |
 | `SUPABASE_PUBLISHABLE_KEY` | Project API key beginning with `sb_publishable_` |
-| `SUPABASE_KIOSK_EMAIL` | Dedicated kiosk account email |
-| `SUPABASE_KIOSK_PASSWORD` | Dedicated kiosk account password |
+| `SUPABASE_KIOSK_EMAIL` | Only for the older setup: kiosk account email. Leave out for a PC with a number |
+| `SUPABASE_KIOSK_PASSWORD` | Only for the older setup: kiosk account password |
 | `SUPABASE_CONFIG_FILE` | Optional absolute path to the local properties file |
 
 Use [the configuration template](.env.example) for either setup. For Task
@@ -285,8 +300,8 @@ purged. Verify a second teacher sees only their own class and cache.
 2. In the dashboard, expand **Class sessions and application control**, create
    a class, and start a session. The class picker uses the class name. Each
    session displays a separate join code valid for up to three hours.
-3. Before students join, have an administrator enroll the managed computers
-   for the class. Look up the class in `public.kiosk_classes`, then add its
+3. A PC that registered with a number needs nothing here once students sign in. For the
+   older setup, have an administrator enroll the managed computers for the class. Look up the class in `public.kiosk_classes`, then add its
    internal `class_code` to each registered device's `class_codes` array in
    `kiosk_private.kiosks`. The join code identifies an active session and
    does not grant access to unregistered computers.

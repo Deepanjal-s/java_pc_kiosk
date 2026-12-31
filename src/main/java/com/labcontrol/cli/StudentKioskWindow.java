@@ -1,6 +1,7 @@
 package com.labcontrol.cli;
 
 import com.labcontrol.engine.ManagedClass;
+import com.labcontrol.service.SupabaseService;
 
 import javax.swing.*;
 import java.awt.*;
@@ -29,7 +30,17 @@ public final class StudentKioskWindow {
         form.add(name);
         form.add(join);
         form.add(status);
-        window.add(form);
+        JPanel number = new JPanel(new GridLayout(0, 2, 8, 8));
+        number.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        number.add(new JLabel("Number of this PC"));
+        number.add(pcNumber);
+        number.add(register);
+        number.add(registerStatus);
+        pages.add(form, "join");
+        pages.add(number, "number");
+        window.add(pages);
+        register.addActionListener(event -> registerPc());
+        showPage();
         window.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         window.addWindowListener(new WindowAdapter() {
             @Override
@@ -44,6 +55,7 @@ public final class StudentKioskWindow {
         join.addActionListener(event -> joinClass());
         installTray();
         new Timer(1000, event -> {
+            showPage();
             String current = kiosk.sessionStatus();
             if (!current.equals(lastStatus)) {
                 lastStatus = current;
@@ -56,6 +68,45 @@ public final class StudentKioskWindow {
         window.setSize(630, window.getHeight());
         window.setLocationRelativeTo(null);
         window.setVisible(true);
+    }
+
+    private final SupabaseService service = SupabaseService.shared();
+    private final JPanel pages = new JPanel(new CardLayout());
+    private final JTextField pcNumber = new JTextField(20);
+    private final JButton register = new JButton("Save number");
+    private final JLabel registerStatus = new JLabel("For example 2. Ask your teacher.");
+
+    /** Without a number the PC cannot join a class, so the window asks for it first. */
+    private void showPage() {
+        boolean needsNumber = service.needsPcNumber();
+        ((CardLayout) pages.getLayout()).show(pages, needsNumber ? "number" : "join");
+        window.setTitle(needsNumber ? "Lab Control Student Kiosk"
+                : "Lab Control Student Kiosk - PC " + service.computerName());
+    }
+
+    private void registerPc() {
+        String number = pcNumber.getText().strip();
+        register.setEnabled(false);
+        registerStatus.setText("Saving...");
+        Thread worker = new Thread(() -> {
+            String result;
+            try {
+                result = "This is PC " + service.registerPc(number) + ".";
+            } catch (IOException e) {
+                result = e.getMessage();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                result = "Stopped.";
+            }
+            String message = result;
+            SwingUtilities.invokeLater(() -> {
+                registerStatus.setText("<html>" + message + "</html>");
+                register.setEnabled(true);
+                showPage();
+            });
+        }, "PcRegistration");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private TrayIcon tray;
