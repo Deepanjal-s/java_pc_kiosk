@@ -53,10 +53,8 @@ jobs:
           node --test kiosk/src/test/browser-extension/address.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node ci/edge.cjs "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" kiosk/browser-extension
-<<<<<<< HEAD
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node ci/edge.cjs "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" kiosk/browser-extension
-=======
   ubuntu:
     strategy:
       fail-fast: false
@@ -87,4 +85,9 @@ jobs:
       - name: Kit
         if: ${{ !cancelled() }}
         run: sudo CI=true JAVA_HOME="$JAVA_HOME_17_X64" bash ci/ubuntu-kit.sh "$RUNNER_TEMP/kit"
->>>>>>> review/mixed-ubuntu-tests
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-22.04'
+        with:
+          name: ubuntu
+          path: ${{ runner.temp }}/kit/ubuntu
+          retention-days: 3
