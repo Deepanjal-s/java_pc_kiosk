@@ -2,21 +2,33 @@
 param($zip, $extension)
 $ErrorActionPreference = 'Stop'; $script:failed = 0; $data = "$env:ProgramData\LabControlStudentAgent"; $exe = 'LabControlStudentAgent'
 function Check($ok, $what, $detail = '') { if (-not $ok) { $script:failed++ }; Write-Host "$(if ($ok) { 'PASS' } else { 'FAIL' }) | $what | $detail" }
-Add-Content "$env:WINDIR\System32\drivers\etc\hosts" "`n127.0.0.1 vlgrrsmjezjnoimmwash.supabase.co"
+$ProgressPreference = 'SilentlyContinue'; Add-Content "$env:WINDIR\System32\drivers\etc\hosts" "`n127.0.0.1 vlgrrsmjezjnoimmwash.supabase.co"
 $kit = 'E:\'; if (-not (Test-Path $kit)) { $kit = 'C:\' }; $kit += 'USB stick\kit'; New-Item -ItemType Directory -Force "$kit\program", "$kit\settings", "$kit\scripts" | Out-Null
 Expand-Archive (Resolve-Path $zip) 'C:\unz'; Copy-Item "C:\unz\$exe" "$kit\program" -Recurse; Copy-Item $extension "$kit\edge-extension" -Recurse; Copy-Item "$PSScriptRoot\kit\*.ps1" "$kit\scripts"
 Get-ChildItem "$kit\program", "$kit\edge-extension" -Recurse -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLower())  $($_.FullName.Substring($kit.Length + 1))" } | Set-Content "$kit\scripts\checksums.txt"
-function Setup($name) { $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\setup.ps1" -NoQuestions -PcName $name 2>&1 | Out-String; [pscustomobject]@{ code = $LASTEXITCODE; text = $o } }
-function Settings($name, $url, $password) { "SUPABASE_URL=$url`nSUPABASE_PUBLISHABLE_KEY=sb_publishable_madeup`nSUPABASE_KIOSK_EMAIL=a@example.com`nSUPABASE_KIOSK_PASSWORD=$password`nKIOSK_PC_NAME=$name" | Set-Content "$kit\settings\$name.properties" }
-$dev = 'https://vlgrrsmjezjnoimmwash.supabase.co'
-Settings 'T-LIVE' 'https://kvwjpzowmqhwlehrbxwx.supabase.co' 'made-up'; Settings 'T-EMPTY' $dev 'PLACEHOLDER-PASSWORD'; Settings 'T-01' $dev 'made-up-secret'
-$r = Setup 'T-LIVE'; Check ($r.code -eq 1 -and $r.text -match 'not for the workshop database' -and -not (Test-Path C:\WorkshopKiosk)) 'live school settings are refused'
-$r = Setup 'T-EMPTY'; Check ($r.code -eq 1 -and $r.text -match 'not finished') 'unfinished settings are refused'
-$r = Setup 'T-99'; Check ($r.code -eq 1 -and $r.text -match 'no settings file') 'unknown PC is refused'
-Add-Content "$kit\edge-extension\options.js" ' '; $r = Setup 'T-01'; Check ($r.code -eq 1 -and $r.text -match 'damaged') 'damaged stick is noticed'; Copy-Item "$extension\options.js" "$kit\edge-extension\options.js" -Force
-$r = Setup 'T-01'; Check ($r.code -eq 0 -and $r.text -match 'DONE. This PC is T-01') 'setup works'; if ($r.code) { Write-Host $r.text }
-$code = Get-Content "$data\pairing-code.txt" -Raw; Check ($code -match '^[A-Za-z0-9_-]{43}$') 'pairing code is made'; Check ($r.text -notmatch 'made-up-secret' -and -not $r.text.Contains($code)) 'no login or code on the screen'
-$r = Setup 'T-01'; Check ($r.code -eq 0 -and (Get-Content "$data\pairing-code.txt" -Raw) -eq $code) 'second setup works and keeps the pairing code'
+function Setup($number) { $n = if ($number) { "-Number", $number } else { @() }; $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\setup.ps1" -NoQuestions @n 2>&1 | Out-String; [pscustomobject]@{ code = $LASTEXITCODE; text = $o } }
+function Settings($url, $key, $more = '') { "# one file for all PCs`nSUPABASE_URL=$url`nSUPABASE_PUBLISHABLE_KEY=$key`n$more" | Set-Content "$kit\settings\school.properties" }
+function Pcs { , @(Get-Content "$dir\pcs.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'another computer' }) }
+$dev = 'https://vlgrrsmjezjnoimmwash.supabase.co'; $madeup = 'sb_publishable_madeup'
+Settings 'https://someoneelse.supabase.co' $madeup; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'is not PVN Hostel' -and -not (Test-Path C:\WorkshopKiosk)) 'another project is refused'
+Settings $dev 'PLACEHOLDER-KEY'; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'not finished') 'unfinished settings are refused'
+Settings $dev 'sb_secret_madeup'; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'not finished') 'a secret key is refused'
+Settings $dev $madeup 'SUPABASE_KIOSK_PASSWORD=x'; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'Remove the other lines') 'a kit with a login is refused'
+Settings $dev $madeup; $r = Setup ''; Check ($r.code -eq 1 -and $r.text -match 'Type the number') 'no number is refused'
+Add-Content "$kit\edge-extension\options.js" ' '; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'damaged') 'damaged stick is noticed'; Copy-Item "$extension\options.js" "$kit\edge-extension\options.js" -Force
+$r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'No connection to the server') 'without the server: clear message, and the PC id could be read' $r.text.Trim()
+
+# The stand-in for the school's server. The kiosk trusts it only through this test's certificate.
+$dir = Join-Path $env:RUNNER_TEMP 'school'; New-Item -ItemType Directory -Force $dir | Out-Null; $bin = Join-Path $env:JAVA_HOME_17_X64 'bin'
+& "$bin\keytool" -genkeypair -alias k -keyalg RSA -storetype PKCS12 -keystore "$dir\key.p12" -storepass changeit -dname CN=vlgrrsmjezjnoimmwash.supabase.co -ext san=dns:vlgrrsmjezjnoimmwash.supabase.co 2>&1 | Out-Null
+[Environment]::SetEnvironmentVariable('JAVA_TOOL_OPTIONS', "-Djavax.net.ssl.trustStore=$dir\key.p12 -Djavax.net.ssl.trustStorePassword=changeit", 'Machine'); $env:JAVA_TOOL_OPTIONS = "-Djavax.net.ssl.trustStore=$dir\key.p12 -Djavax.net.ssl.trustStorePassword=changeit"
+$srv = Start-Process "$bin\java.exe" -ArgumentList "`"$PSScriptRoot\FakeSchool.java`"", "`"$dir`"" -PassThru -RedirectStandardOutput "$dir\s1" -RedirectStandardError "$dir\s2"; for ($i = 0; $i -lt 80 -and -not (Select-String ready "$dir\s1" -Quiet); $i++) { Start-Sleep -Milliseconds 250 }
+$r = Setup '7'; Check ($r.code -eq 1 -and $r.text -match 'already registered from another computer' -and -not (Test-Path "$data\pc.properties")) 'a number of another computer is refused'
+$r = Setup '2'; Check ($r.code -eq 0 -and $r.text -match 'DONE. Registered. This is PC 2') 'setup works with only a number' $(if ($r.code) { $r.text }); $first = Pcs
+$code = Get-Content "$data\pairing-code.txt" -Raw; $key = @(Get-Content "$data\pc.properties" | Where-Object { $_ -match '^PC_KEY=' })[0].Substring(7)
+Check ($code -match '^[A-Za-z0-9_-]{43}$' -and $key -match '^[0-9a-f]{64}$') 'pairing code and own key are made'; Check (-not $r.text.Contains($key) -and -not $r.text.Contains($code)) 'neither is on the screen'
+$r = Setup ''; Check ($r.code -eq 0 -and $r.text -match 'This is PC 2' -and (Get-Content "$data\pairing-code.txt" -Raw) -eq $code) 'second setup keeps the number and the pairing code'
+Check ((Pcs).Count -eq 1 -and (Pcs)[0].Split(' ')[1] -eq $first[0].Split(' ')[1]) 'still one PC, with the same id'
 $desk = [Environment]::GetFolderPath('CommonDesktopDirectory'); Check ((Test-Path "$desk\Workshop kiosk.lnk") -and (Test-Path "$desk\Copy pairing code.lnk")) 'both shortcuts are on the desktop'
 
 # A student account without administrator rights.
@@ -24,7 +36,7 @@ $pw = 'Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 12); $sec = ConvertT
 $cred = [pscredential]::new("$env:COMPUTERNAME\student", $sec); $share = 'C:\share'; New-Item -ItemType Directory $share | Out-Null; & icacls $share /grant '*S-1-5-32-545:(OI)(CI)F' | Out-Null
 @'
 $r = @{}; $d = "$env:ProgramData\LabControlStudentAgent"
-foreach ($f in "$d\supabase.local.properties", "$d\pairing-code.txt", 'C:\WorkshopKiosk\start.cmd') { try { [IO.File]::AppendAllText($f, 'x'); $r["changed $f"] = $true } catch {} }
+foreach ($f in "$d\supabase.local.properties", "$d\pc.properties", "$d\pairing-code.txt", 'C:\WorkshopKiosk\start.cmd') { try { [IO.File]::AppendAllText($f, 'x'); $r["changed $f"] = $true } catch {} }
 $r.reads = [bool](Get-Content "$d\supabase.local.properties"); $r | ConvertTo-Json | Set-Content C:\share\student.json
 '@ | Set-Content "$share\s.ps1"
 Start-Process powershell.exe -Credential $cred -WorkingDirectory $share -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\share\s.ps1' -Wait; $s = Get-Content "$share\student.json" -Raw; Check ($s -match '"reads":\s*true' -and $s -notmatch 'changed') 'a student can use but not change the files' ($s -replace '\s+', ' ')
@@ -34,8 +46,11 @@ $h = $null; for ($i = 0; $i -lt 60; $i++) { try { $h = Invoke-WebRequest 'http:/
 Check ($h.StatusCode -eq 200) 'the shortcut starts the kiosk and the extension can reach it' "$($h.Content)"
 $bad = 0; try { Invoke-WebRequest 'http://127.0.0.1:48731/kiosk/policy' -Headers @{ Authorization = 'Bearer wrong' } -UseBasicParsing | Out-Null } catch { $bad = [int]$_.Exception.Response.StatusCode }; Check ($bad -eq 401) 'a wrong code is refused' $bad
 $n = @(Get-Process $exe).Count; Start-Process $shell.CreateShortcut("$desk\Workshop kiosk.lnk").TargetPath; Start-Sleep 6; Check (@(Get-Process $exe).Count -eq $n) 'a second click does not start a second kiosk' "$n"
-$r = Setup 'T-01'; Check ($r.code -eq 1 -and $r.text -match 'kiosk is running') 'setup says so while the kiosk runs'
+$ok = $false; for ($i = 0; $i -lt 60 -and -not $ok; $i++) { $ok = (Get-Content "$dir\seen.txt" -ErrorAction SilentlyContinue | Select-Object -Last 1) -eq 'true'; Start-Sleep -Milliseconds 500 }; Check $ok 'the running kiosk tells the server that PC 2 is on'
+$r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'kiosk is running') 'setup says so while the kiosk runs'
 Start-Process $shell.CreateShortcut("$desk\Copy pairing code.lnk").TargetPath; Start-Sleep 3; Check ("$(Get-Clipboard)".Trim() -eq $code) 'the second shortcut copies the pairing code'
 $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-String; Check ($LASTEXITCODE -eq 0 -and -not (Test-Path C:\WorkshopKiosk) -and -not (Test-Path $data) -and -not (Test-Path "$desk\Workshop kiosk.lnk") -and -not (Get-Process $exe -ErrorAction SilentlyContinue)) 'remove takes everything away' $o.Trim()
-New-Item -ItemType Directory $data | Out-Null; 'x' | Set-Content "$data\supabase.local.properties"; $r = Setup 'T-01'; Check ($r.code -eq 1 -and $r.text -match 'not from this kit') 'settings of another kiosk are not overwritten'
+$r = Setup '2'; Check ($r.code -eq 0 -and (Pcs).Count -eq 1 -and (Pcs)[0].Split(' ')[1] -eq $first[0].Split(' ')[1] -and (Pcs)[0].Split(' ')[2] -ne $first[0].Split(' ')[2]) 'removed and installed again: the same PC 2, with a new key'
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-Null
+New-Item -ItemType Directory $data | Out-Null; 'x' | Set-Content "$data\supabase.local.properties"; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'not from this kit') 'settings of another kiosk are not overwritten'
 exit $script:failed

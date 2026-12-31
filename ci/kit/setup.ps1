@@ -1,5 +1,6 @@
-# Sets up one lab PC for the workshop. Run as administrator. Shows no login and no pairing code.
-param([string]$PcName = $env:COMPUTERNAME, [switch]$NoQuestions)
+# Sets up one lab PC: installs the kiosk and registers the PC with its number. Run as administrator.
+# The kit holds no login. The key the PC makes for itself is never shown.
+param([string]$Number, [switch]$NoQuestions)
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot; $target = 'C:\WorkshopKiosk'; $data = Join-Path $env:ProgramData 'LabControlStudentAgent'
 function Stop-Setup($text) { Write-Host "`nSTOP: $text" -ForegroundColor Red; exit 1 }
@@ -11,19 +12,22 @@ try {
     if (Get-ScheduledTask -TaskName LabControlStudentAgent -ErrorAction SilentlyContinue) { Stop-Setup 'Another kiosk is already installed on this PC. Call Deepanjal.' }
     if (Get-Process LabControlStudentAgent -ErrorAction SilentlyContinue) { Stop-Setup 'The kiosk is running. Close it first: right-click its icon near the clock, or restart the PC.' }
 
-    $settings = "$kit\settings\$PcName.properties"
-    if (-not (Test-Path -LiteralPath $settings)) {
-        $names = @(Get-ChildItem "$kit\settings\*.properties" | ForEach-Object BaseName)
-        if ($NoQuestions -or -not $names) { Stop-Setup "There is no settings file for this PC ($PcName)." }
-        Write-Host "This PC is called $PcName. There is no settings file with this name."
-        Write-Host "Files on the stick: $($names -join ', ')"
-        $PcName = (Read-Host 'Type the name of the file for this PC. Use each name for one PC only').Trim()
-        if ($names -notcontains $PcName) { Stop-Setup 'This name is not on the list.' }
-        $settings = "$kit\settings\$PcName.properties"
+    $settings = "$kit\settings\school.properties"
+    if (-not (Test-Path -LiteralPath $settings)) { Stop-Setup 'The file settings\school.properties is missing on the USB stick.' }
+    $values = @{}; foreach ($line in Get-Content -LiteralPath $settings) { if ($line -match '^\s*([A-Z_]+)\s*=\s*(.+)$') { $values[$Matches[1]] = $Matches[2].Trim() } }
+    if ("$($values.SUPABASE_URL)$($values.SUPABASE_PUBLISHABLE_KEY)" -like '*PLACEHOLDER*' -or $values.SUPABASE_PUBLISHABLE_KEY -notmatch '^sb_publishable_[A-Za-z0-9_-]+$') { Stop-Setup 'settings\school.properties is not finished. Open it with Notepad and put in the address and the publishable key of the school.' }
+    if ($values.Keys | Where-Object { $_ -notin 'SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY' }) { Stop-Setup 'settings\school.properties may hold only the address and the publishable key. Remove the other lines.' }
+    $school = switch -Regex ($values.SUPABASE_URL) { '^https://kvwjpzowmqhwlehrbxwx\.supabase\.co/?$' { 'PVN Hostel' } '^https://vlgrrsmjezjnoimmwash\.supabase\.co/?$' { 'TEST DATABASE, not the school' } default { Stop-Setup 'The address in settings\school.properties is not PVN Hostel.' } }
+    Write-Host "School: $school"
+
+    $registered = "$data\pc.properties"; $current = ''
+    if (Test-Path $registered) { $current = @(Get-Content -LiteralPath $registered | ForEach-Object { if ($_ -match '^PC_NAME=(.+)$') { $Matches[1] } })[0] }
+    if (-not $Number -and -not $NoQuestions) {
+        $question = if ($current) { "Number of this PC (it is $current now, press Enter to keep it)" } else { 'Number of this PC, for example 2' }
+        $Number = (Read-Host $question).Trim()
     }
-    $values = @{}; foreach ($line in Get-Content -LiteralPath $settings) { if ($line -match '^([A-Z_]+)=(.+)$') { $values[$Matches[1]] = $Matches[2].Trim() } }
-    foreach ($name in 'SUPABASE_URL', 'SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_KIOSK_EMAIL', 'SUPABASE_KIOSK_PASSWORD', 'KIOSK_PC_NAME') { if (-not $values[$name] -or $values[$name] -like '*PLACEHOLDER*') { Stop-Setup "The settings file is not finished ($name)." } }
-    if ($values.SUPABASE_URL -notmatch '^https://vlgrrsmjezjnoimmwash\.supabase\.co/?$') { Stop-Setup 'The settings file is not for the workshop database.' }
+    if (-not $Number) { $Number = $current }
+    if ($Number -notmatch '^[A-Za-z0-9]([A-Za-z0-9 _-]{0,28}[A-Za-z0-9])?$') { Stop-Setup 'Type the number of this PC, for example 2.' }
     $old = "$data\supabase.local.properties"
     if ((Test-Path $old) -and -not (Test-Path "$data\workshop-kit.txt")) { Stop-Setup 'This PC already has kiosk settings that are not from this kit. Call Deepanjal.' }
 
@@ -53,8 +57,14 @@ timeout /t 5
 '@
     $shell = New-Object -ComObject WScript.Shell; $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
     foreach ($item in @('Workshop kiosk', 'start.cmd'), @('Copy pairing code', 'copy-code.cmd')) { $link = $shell.CreateShortcut("$desktop\$($item[0]).lnk"); $link.TargetPath = "$target\$($item[1])"; $link.WorkingDirectory = $target; $link.Save() }
+    Write-Host "Registering this PC as $Number..."
+    $ErrorActionPreference = 'Continue'
+    $answer = (& "$target\LabControlStudentAgent\LabControlStudentAgent.exe" --register $Number 2>$null | Out-String).Trim(); $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($code -ne 0) { Stop-Setup "The kiosk is installed, but the PC has no number yet. $answer`nThen run this file again." }
 } catch { Stop-Setup "$($_.Exception.Message) Take a photo of this window and call Deepanjal." }
-Write-Host "`nDONE. This PC is $($values.KIOSK_PC_NAME)." -ForegroundColor Green
+Write-Host "`nDONE. $answer School: $school." -ForegroundColor Green
+Write-Host 'Check it on the dashboard, under "Registered computers".'
 Write-Host "Date and time on this PC: $(Get-Date -Format 'dddd d MMMM yyyy, HH:mm'). Is it right?"
 Write-Host 'Next: step 3 on the guide (Edge).'
 exit 0
