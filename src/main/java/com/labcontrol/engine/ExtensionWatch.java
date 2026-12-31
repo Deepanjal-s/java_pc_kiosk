@@ -1,6 +1,6 @@
 package com.labcontrol.engine;
 
-/** Notices that Edge is in use but its extension does not call the kiosk, so opened pages are not saved. */
+/** Notices that the browser is in use but its extension does not call the kiosk, so opened pages are not saved. */
 final class ExtensionWatch {
     /** The extension calls every 30 seconds. The window in front is looked at every 2 seconds, so this is 3 minutes. */
     static final int LIMIT = 90;
@@ -8,7 +8,7 @@ final class ExtensionWatch {
 
     synchronized void heard() { withoutCall = 0; }
 
-    synchronized void edgeInFront() { if (withoutCall < LIMIT) withoutCall++; }
+    synchronized void browserInFront() { if (withoutCall < LIMIT) withoutCall++; }
 
     synchronized boolean isSilent() { return withoutCall >= LIMIT; }
 }

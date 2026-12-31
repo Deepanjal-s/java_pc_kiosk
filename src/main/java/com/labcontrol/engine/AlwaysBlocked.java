@@ -17,9 +17,17 @@ final class AlwaysBlocked {
             "ucbrowser.exe", "duckduckgo.exe", "browser.exe", "waterfox.exe", "librewolf.exe", "palemoon.exe",
             "seamonkey.exe", "maxthon.exe", "zen.exe", "floorp.exe", "thorium.exe", "slimjet.exe", "falkon.exe",
             "comet.exe", "dragon.exe", "whale.exe", "qqbrowser.exe", "360chrome.exe", "360se.exe",
-            "avastbrowser.exe", "avgbrowser.exe", "ccleanerbrowser.exe");
+            "avastbrowser.exe", "avgbrowser.exe", "ccleanerbrowser.exe", "epiphany.exe", "konqueror.exe", "midori.exe");
 
     private AlwaysBlocked() {}
+
+    /** The name on the list for a program on Linux. Chromium's own file is called chrome there. */
+    static String onLinux(String path) {
+        String name = RunningApps.name(path, false);
+        if (name.equals("chrome.exe") && path.toLowerCase(Locale.ROOT).contains("/chromium")) return "chromium.exe";
+        if (name.startsWith("vivaldi")) return "vivaldi.exe";
+        return OTHER_BROWSERS.contains(name + ".exe") ? name + ".exe" : name;
+    }
 
     /** On Windows only administrators can change this folder. */
     static Path defaultFile() {

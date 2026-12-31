@@ -225,9 +225,9 @@ records together every 45 seconds. Without a class it says every 5 minutes that 
 row in `usage_logs`, a blocked page one row in `pc_activity_logs`. The same page counts again after 5 minutes.
 Addresses are cut at 500 characters and titles at 150.
 
-A wrong clock of the PC is corrected with the time in the server's answers. If Edge is in front for 3 minutes
+A wrong clock of the PC is corrected with the time in the server's answers. If the browser is in front for 3 minutes
 without a call from the extension, the window tells the student, and the teacher gets one row
-"Edge without the kiosk extension".
+such as "Microsoft Edge without the kiosk extension".
 
 ### Verification
 

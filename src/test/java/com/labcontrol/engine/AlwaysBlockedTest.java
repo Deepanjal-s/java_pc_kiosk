@@ -21,4 +21,13 @@ public class AlwaysBlockedTest extends TestCase {
         for (String name : AlwaysBlocked.OTHER_BROWSERS) assertFalse(name, name.startsWith("msedge"));
         assertEquals(Set.of(), AlwaysBlocked.read(file, ManagedClass.managed(true)));
     }
+
+    public void testLinuxNames() {
+        assertEquals("chromium.exe", AlwaysBlocked.onLinux("/snap/chromium/3000/usr/lib/chromium-browser/chrome"));
+        assertEquals("chrome.exe", AlwaysBlocked.onLinux("/opt/google/chrome/chrome"));
+        assertEquals("msedge.exe", AlwaysBlocked.onLinux("/opt/microsoft/msedge/msedge"));
+        assertEquals("firefox.exe", AlwaysBlocked.onLinux("/snap/firefox/8969/usr/lib/firefox/firefox"));
+        assertEquals("vivaldi.exe", AlwaysBlocked.onLinux("/opt/vivaldi/vivaldi-bin"));
+        assertEquals("epiphany.exe", AlwaysBlocked.onLinux("/usr/bin/epiphany"));
+    }
 }

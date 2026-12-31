@@ -32,6 +32,9 @@ public final class ManagedClass implements AutoCloseable {
     private static final Set<String> MANAGED_ON_LINUX = Stream.concat(MANAGED.stream(), LINUX_ONLY.stream())
             .collect(Collectors.toUnmodifiableSet());
 
+    /** The browsers the extension works in. */
+    private static final Set<String> RECORDED = Set.of("msedge.exe", "chrome.exe", "firefox.exe");
+
     private record Student(String id, String classCode, String roll, String name) {}
     private record Rules(long version, long deadline, Set<String> blocked, String status) {}
 
@@ -89,7 +92,7 @@ public final class ManagedClass implements AutoCloseable {
         if (System.nanoTime() >= current.deadline()) return "Policy expired. Waiting for the kiosk to reconnect.";
         if (!AppControl.isSupported()) return "Class active. " + AppControl.UNAVAILABLE;
         if (browser != null && extension.isSilent()) {
-            return "Your pages are not being saved: the kiosk extension in Edge does not answer. Tell your teacher.";
+            return "Your pages are not being saved: the kiosk extension in the browser does not answer. Tell your teacher.";
         }
         String noTime = AppControl.timeInFrontUnavailable();
         return "Class active. Monitoring and restrictions are running." + (noTime == null ? "" : " " + noTime);
@@ -343,8 +346,13 @@ public final class ManagedClass implements AutoCloseable {
         } catch (RuntimeException e) {
             System.err.println("Unable to inspect managed applications.");
         }
-        if (AppControl.timeInFrontUnavailable() == null) sampleForeground(current, currentRules);
-        else logOpened(current, currentRules, open);
+        if (AppControl.timeInFrontUnavailable() == null) {
+            sampleForeground(current, currentRules);
+        } else {
+            // Without the window in front, a browser that is open must do.
+            open.stream().filter(this::isRecorded).findFirst().ifPresent(name -> checkExtension(current, name));
+            logOpened(current, currentRules, open);
+        }
     }
 
     /** Without a class nothing is logged and nothing is sent. */
@@ -377,6 +385,8 @@ public final class ManagedClass implements AutoCloseable {
     private String managedName(ProcessHandle process) {
         var metadata = process.info();
         if (!user.equalsIgnoreCase(metadata.user().orElse("")) || metadata.command().isEmpty()) return null;
+        String other = AlwaysBlocked.onLinux(metadata.command().get());
+        if (!AppControl.isWindows() && alwaysBlocked.contains(other)) return other;
         return RunningApps.name(process)
                 .filter(name -> managed(AppControl.isWindows()).contains(name) || alwaysBlocked.contains(name)).orElse(null);
     }
@@ -393,7 +403,7 @@ public final class ManagedClass implements AutoCloseable {
             finishFocus(now);
             return;
         }
-        if ("msedge.exe".equals(process)) checkExtension(current);
+        if (isRecorded(process)) checkExtension(current, process);
         if (focus != null && focus.student() == current && focus.process().equals(process)
                 && now - focus.lastSample() <= 5000 && now >= focus.lastSample()) {
             focus = new Focus(current, process, focus.startedAt(), now);
@@ -410,12 +420,17 @@ public final class ManagedClass implements AutoCloseable {
         }
     }
 
+    /** The browser of this PC, which needs the extension. The others are on the list of apps that are always closed. */
+    private boolean isRecorded(String process) {
+        return browser != null && process != null && RECORDED.contains(process) && !alwaysBlocked.contains(process);
+    }
+
     /** The teacher sees one line in the activity of this student. It goes out with the other records. */
-    private void checkExtension(Student current) {
-        if (browser == null) return;
-        extension.edgeInFront();
+    private void checkExtension(Student current, String process) {
+        extension.browserInFront();
         if (extension.isSilent() && repeats.isFirst(current.id(), "SILENT EXTENSION")) {
-            service.logClassActivity(service.computerName(), "Edge without the kiosk extension", "msedge.exe", "OPENED",
+            service.logClassActivity(service.computerName(),
+                    UsageMonitor.getFriendlyAppName(process) + " without the kiosk extension", process, "OPENED",
                     current.classCode(), current.roll(), current.id());
         }
     }
