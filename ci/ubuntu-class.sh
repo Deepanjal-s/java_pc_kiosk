@@ -8,7 +8,7 @@ echo '127.0.0.1 vlgrrsmjezjnoimmwash.supabase.co plants.test other.test blocked.
 check() { local word=PASS; [ "$1" = 0 ] || { word=FAIL; failed=$((failed + 1)); }; echo "$word | $B: $2 | $(tr -s '\n ' '  ' <<< "$3" | cut -c 1-600)"; }
 finish() { [ $failed = 0 ] || { echo '--- window'; cat $school/drive/window; echo '--- calls and events'; tail -n 15 $school/calls.txt; tail -n 5 $school/events.txt | cut -c 1-1500; journalctl --no-pager -q -n 40 -u 'workshop-kiosk*'; tail -n 20 $school/browser.log; }; echo "$failed failed"; exit $failed; }
 within() { local end=$((SECONDS + $1)); shift; until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.5; done; }
-sed -i '/^XDG_CONFIG_HOME/d' /etc/environment   # GitHub's machines point every account to the folder of another one
+sed -i -E '/^(XDG_|DBUS_)/d' /etc/environment   # GitHub's machines point every account to the folder of another one
 useradd -m -s /bin/bash student; uid=$(id -u student); chown student $school/drive
 as() { (cd /home/student && exec runuser -u student -- env -i HOME=/home/student USER=student LOGNAME=student PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus DISPLAY=:5 XAUTHORITY=/run/user/$uid/screen-key "$@"); }
 kiosks() { find /proc -maxdepth 2 -path '/proc/[0-9]*/exe' -user student -lname "$app/runtime/bin/java*" 2> /dev/null | cut -d/ -f3; }
