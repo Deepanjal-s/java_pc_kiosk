@@ -20,5 +20,11 @@ if [[ -e $D/firefox-policies-before.json ]]; then mkdir -p /etc/firefox/policies
 for f in /usr/local/share/applications/{firefox,firefox_firefox,workshop-firefox}.desktop; do if grep -qs '^X-Workshop-Kiosk' "$f"; then rm "$f"; fi; done
 if [[ -e /etc/apparmor.d/workshop-kiosk-firefox ]]; then apparmor_parser -R /etc/apparmor.d/workshop-kiosk-firefox || true; rm /etc/apparmor.d/workshop-kiosk-firefox; fi
 rm -rf "$T" "$E"
+# What the kiosk and its Firefox left in the home folders. Records that were not sent stay.
+while IFS=: read -r _ _ id _ _ home _; do
+    ((id >= 1000 && id != 65534)) && [[ -d $home && $home != / ]] || continue
+    rm -rf --one-file-system "$home/.workshop-firefox"
+    [[ $(find "$home/.kiosk/pending" -name '*.json*' 2>/dev/null) ]] || rm -rf --one-file-system "$home/.kiosk"
+done < <(getent passwd)
 if [[ $browser == Firefox* ]]; then printf '\e[32mRemoved. The Firefox of this PC works as before.\e[0m\n'
 else printf '\e[32mRemoved. Now open %s, Extensions, and remove "Lab Control Managed Websites" there.\e[0m\n' "$browser"; fi

@@ -87,7 +87,8 @@ put_firefox() {
     sed "s|@XPI@|$T/kiosk.xpi|; s|@TOKEN@|$(cat "$D/pairing-code.txt")|" "$KIT/ubuntu/policies.json" > "$T/firefox/distribution/policies.json"
     # Rules of the school for Firefox would win over ours. They come back with the removal.
     if [[ -e /etc/firefox/policies/policies.json ]]; then mv /etc/firefox/policies/policies.json "$D/firefox-policies-before.json"; fi
-    printf '#!/bin/bash\nexport MOZ_ALLOW_DOWNGRADE=1\nexec %s/firefox/firefox "$@"\n' "$T" > "$T/firefox.sh"
+    # A folder of its own for bookmarks and settings. The PC's own Firefox keeps its folder untouched.
+    printf '#!/bin/bash\np="$HOME/.workshop-firefox"; mkdir -p "$p"; exec %s/firefox/firefox --profile "$p" "$@"\n' "$T" > "$T/firefox.sh"
     mkdir -p /usr/local/share/applications
     for name in firefox firefox_firefox workshop-firefox; do
         f=/usr/local/share/applications/$name.desktop
