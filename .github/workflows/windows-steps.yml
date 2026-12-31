@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: d2b5775328a1e4096ad2ff08a18587b7ff6f4daa
+          ref: 91bdb352c466668a3104c136f3a97e9f8dc164ff
           path: kiosk
       - name: Build
         shell: pwsh
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: d2b5775328a1e4096ad2ff08a18587b7ff6f4daa
+          ref: 91bdb352c466668a3104c136f3a97e9f8dc164ff
           path: kiosk
       - name: Real Edge
         shell: pwsh
@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: d2b5775328a1e4096ad2ff08a18587b7ff6f4daa
+          ref: 91bdb352c466668a3104c136f3a97e9f8dc164ff
           path: kiosk
       - name: Build the kit
         run: |
@@ -106,7 +106,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: d2b5775328a1e4096ad2ff08a18587b7ff6f4daa
+          ref: 91bdb352c466668a3104c136f3a97e9f8dc164ff
           path: kiosk
       - name: Build the kit
         run: |
@@ -116,7 +116,7 @@ jobs:
           bash ci/kit-ubuntu/build.sh kiosk "$RUNNER_TEMP/kit"
       - name: Class
         run: |
-          sudo apt-get install -y -qq --no-install-recommends openbox xdotool iptables > /dev/null
+          sudo apt-get install -y -qq --no-install-recommends openbox xdotool iptables x11-xserver-utils > /dev/null
           npm install --ignore-scripts --no-save --no-audit --no-fund puppeteer-core@24
           sudo CI=true JAVA_HOME="$JAVA_HOME_17_X64" PATH="$PATH" bash ci/ubuntu-class.sh "$RUNNER_TEMP/kit" ${{ matrix.browser }}
   others:
@@ -133,7 +133,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: d2b5775328a1e4096ad2ff08a18587b7ff6f4daa
+          ref: 91bdb352c466668a3104c136f3a97e9f8dc164ff
           path: kiosk
       - name: Build the kit
         run: |
@@ -143,5 +143,5 @@ jobs:
           bash ci/kit-ubuntu/build.sh kiosk "$RUNNER_TEMP/kit"
       - name: Other browsers
         run: |
-          sudo apt-get install -y -qq --no-install-recommends openbox flatpak > /dev/null
+          sudo apt-get install -y -qq --no-install-recommends openbox flatpak x11-xserver-utils > /dev/null
           sudo CI=true JAVA_HOME="$JAVA_HOME_17_X64" bash ci/ubuntu-others.sh "$RUNNER_TEMP/kit"
