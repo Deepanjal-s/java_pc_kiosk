@@ -47,11 +47,11 @@ public class RunningAppsTest extends TestCase {
         boolean windows = AppControl.isWindows();
         Path folder = Files.createTempDirectory("kiosk-app");
         Path program = folder.resolve(windows ? "kiosktestapp.exe" : "kiosktestapp");
-        Path original = windows ? Path.of(System.getenv("SystemRoot"), "System32", "PING.EXE") : Path.of("/bin/sleep").toRealPath();
+        Path original = windows ? Path.of(System.getenv("SystemRoot"), "System32", "PING.EXE") : Path.of("/bin/bash").toRealPath();
         Files.copy(original, program);
         program.toFile().setExecutable(true);
         Process process = (windows ? new ProcessBuilder(program.toString(), "-n", "30", "127.0.0.1")
-                : new ProcessBuilder(program.toString(), "30")).redirectErrorStream(true)
+                : new ProcessBuilder(program.toString(), "-c", "read line")).redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
         try {
             List<ProcessHandle> found = RunningApps.list().get(program.getFileName().toString());
