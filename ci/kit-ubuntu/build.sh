@@ -10,7 +10,7 @@ rm -rf "$KIT/edge-extension"; cp -r "$SRC/browser-extension" "$KIT/edge-extensio
 # Firefox ESR from Mozilla, checked with Mozilla's own list. Only ESR takes our extension.
 name=$(curl -fsSI 'https://download.mozilla.org/?product=firefox-esr-latest-ssl&os=linux64&lang=en-US' | tr -d '\r' | sed -n 's/^location: *//Ip' | tail -1)
 curl -fsSL -o "$W/firefox-esr.tar.xz" "$name"; version=$(sed -E 's|.*/releases/([^/]+)/.*|\1|' <<< "$name")
-curl -fsSL "https://ftp.mozilla.org/pub/firefox/releases/$version/SHA256SUMS" | grep -q "^$(sha256sum "$W/firefox-esr.tar.xz" | cut -d' ' -f1)  linux-x86_64/en-US/" || { echo 'Firefox does not match the list of Mozilla.'; exit 1; }
+curl -fsSL -o "$W/list" "https://ftp.mozilla.org/pub/firefox/releases/$version/SHA256SUMS"; grep -q "^$(sha256sum "$W/firefox-esr.tar.xz" | cut -d' ' -f1)  linux-x86_64/en-US/" "$W/list" || { echo 'Firefox does not match the list of Mozilla.'; exit 1; }
 echo "Firefox $version"; mv "$W/firefox-esr.tar.xz" "$KIT/ubuntu/"; bash "$SRC/firefox/build.sh"; cp "$SRC/firefox/out/kiosk.xpi" "$SRC/firefox/policies.json" "$KIT/ubuntu/"
 cp "$HERE"/{setup,remove,watch}.sh "$KIT/ubuntu/"; cp "$HERE"/{1-SET-UP-UBUNTU,9-REMOVE-UBUNTU}.sh "$KIT/"
 (cd "$KIT" && find ubuntu edge-extension -type f ! -name checksums.txt | sort | xargs -d '\n' sha256sum > "$W/sums" && mv "$W/sums" ubuntu/checksums.txt)

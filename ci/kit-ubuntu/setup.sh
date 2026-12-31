@@ -78,6 +78,8 @@ entry workshop-kiosk 'Workshop kiosk' "$T/start.sh" computer
 entry workshop-kiosk-code 'Pairing code' "$T/show-code.sh" dialog-password
 # Closed on this PC as long as the kiosk runs, also before a student signs in.
 for name in msedge chrome firefox other-firefox brave opera vivaldi chromium epiphany falkon konqueror midori librewolf waterfox palemoon seamonkey zen floorp; do [[ $name.exe == "$own" || $name == firefox && $BROWSER == firefox ]] || echo "$name.exe"; done > "$D/always-blocked.txt"
+# The rules of a class leave the browser of this PC open.
+echo "${own:-firefox.exe}" > "$D/never-blocked.txt"
 # The kit's Firefox stands next to the one of the PC. The icons of the PC's Firefox open it until the removal.
 put_firefox() {
     tar -xJf "$KIT/ubuntu/firefox-esr.tar.xz" -C "$T" --no-same-owner; cp "$KIT/ubuntu/kiosk.xpi" "$T/"; mkdir -p "$T/firefox/distribution"
