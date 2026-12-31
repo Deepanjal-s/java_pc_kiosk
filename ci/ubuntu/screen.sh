@@ -9,7 +9,8 @@ until xdpyinfo > /dev/null 2>&1; do kill -0 $screen || exit 1; sleep 0.2; done
 if command -v openbox > /dev/null; then openbox & fi   # tells which window is in front, like a desktop
 xhost +si:localuser:"$USER" > /dev/null 2>&1   # like GNOME; snaps cannot read the key
 # A real desktop tells the account's user manager about its screen in the same way.
-systemctl --user import-environment DISPLAY XAUTHORITY XDG_SESSION_TYPE
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+systemctl --user import-environment DISPLAY XAUTHORITY XDG_SESSION_TYPE XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 # Starts what the test asks for from inside the desktop, like a click on an icon.
 if [ -d /srv/school/launch ]; then
     export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus PATH=$PATH:/snap/bin

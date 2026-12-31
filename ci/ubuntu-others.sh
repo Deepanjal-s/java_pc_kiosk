@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd); app=/opt/workshop-kiosk; school=/srv/school
 mkdir -p $school/launch "$kit"; cp -r "$1/." "$kit"; cp "$here/ubuntu/screen.sh" $school; echo '127.0.0.1 vlgrrsmjezjnoimmwash.supabase.co' >> /etc/hosts
 check() { local word=PASS; [ "$1" = 0 ] || { word=FAIL; failed=$((failed + 1)); }; echo "$word | $2 | $(tr -s '\n ' '  ' <<< "$3" | cut -c 1-500)"; }
 within() { local end=$((SECONDS + $1)); shift; until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.5; done; }
-sed -i '/^XDG_CONFIG_HOME/d' /etc/environment   # GitHub's machines point every account to the folder of another one
+sed -i -E '/^(XDG_|DBUS_)/d' /etc/environment   # GitHub's machines point every account to the folder of another one
 useradd -m -s /bin/bash student; uid=$(id -u student); chown student $school/launch
 as() { (cd /home/student && exec runuser -u student -- env -i HOME=/home/student USER=student LOGNAME=student PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus DISPLAY=:5 XAUTHORITY=/run/user/$uid/screen-key "$@"); }
 
