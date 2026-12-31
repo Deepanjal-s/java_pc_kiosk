@@ -7,7 +7,7 @@ const kit = '/opt/workshop-kiosk/edge-extension', code = fs.readFileSync('/etc/w
   const id = await b.installExtension(kit); await sleep(2);
   const o = await b.newPage(); await o.goto(`chrome-extension://${id}/options.html`); await o.type('[name=token]', code); await o.click('button'); await sleep(2);
   const paired = await o.evaluate(() => document.querySelector('[role=status]').textContent), page = await b.newPage(), manage = await b.newPage(); await manage.goto('chrome://extensions');
-  const set = (on) => manage.evaluate((x, y) => new Promise((r) => chrome.developerPrivate.updateExtensionConfiguration({extensionId: x, enabled: y}, r)), id, on);
+  const set = (on) => manage.evaluate((x, y) => chrome.management.setEnabled(x, y).then(() => chrome.developerPrivate.getExtensionInfo(x)).then((i) => i.state), id, on);
   const orders = {
     paired: async () => paired, version: () => b.version(),
     go: async (u) => { await page.bringToFront(); return page.goto(u, {timeout: 20000}).then(() => 'opened', (e) => e.message.split('\n')[0]); },
