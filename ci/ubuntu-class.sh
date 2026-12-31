@@ -33,6 +33,7 @@ open() { own | grep -q .; }; front() { as xdotool search --onlyvisible --class $
 
 keytool -genkeypair -alias k -keyalg RSA -storetype PKCS12 -keystore $school/key.p12 -storepass changeit -dname CN=vlgrrsmjezjnoimmwash.supabase.co -ext san=dns:vlgrrsmjezjnoimmwash.supabase.co > /dev/null 2>&1; chmod 644 $school/key.p12
 java "$here/ubuntu/Classroom.java" $school > $school/s1 2> $school/s2 & trap "kill $!" EXIT; within 30 grep -q ready $school/s1; check $? 'the made-up school runs' "$(cat $school/s2)"
+grep -q ready $school/s1 || exit 1
 trust="-Djavax.net.ssl.trustStore=$school/key.p12 -Djavax.net.ssl.trustStorePassword=changeit"
 mkdir -p /etc/systemd/system.conf.d; printf '[Manager]\nDefaultEnvironment="JAVA_TOOL_OPTIONS=%s -Xbootclasspath/a:%s -Djavax.accessibility.assistive_technologies=Drive"\n' "$trust" $school/classes > /etc/systemd/system.conf.d/90-school-test.conf; systemctl daemon-reexec
 mkdir -p "$kit/settings"; printf 'SUPABASE_URL=https://vlgrrsmjezjnoimmwash.supabase.co\nSUPABASE_PUBLISHABLE_KEY=sb_publishable_madeup\n' > "$kit/settings/school.properties"
