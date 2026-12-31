@@ -57,14 +57,26 @@ timeout /t 5
 '@
     $shell = New-Object -ComObject WScript.Shell; $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
     foreach ($item in @('Workshop kiosk', 'start.cmd'), @('Copy pairing code', 'copy-code.cmd')) { $link = $shell.CreateShortcut("$desktop\$($item[0]).lnk"); $link.TargetPath = "$target\$($item[1])"; $link.WorkingDirectory = $target; $link.Save() }
+    # Closed on this PC as long as the kiosk runs, also before a student signs in. Never put msedge.exe here.
+    Set-Content "$data\always-blocked.txt" 'chrome.exe', 'firefox.exe', 'brave.exe', 'opera.exe' -Encoding ascii
     Write-Host "Registering this PC as $Number..."
     $ErrorActionPreference = 'Continue'
     $answer = (& "$target\LabControlStudentAgent\LabControlStudentAgent.exe" --register $Number 2>$null | Out-String).Trim(); $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     if ($code -ne 0) { Stop-Setup "The kiosk is installed, but the PC has no number yet. $answer`nThen run this file again." }
+    # Starts the kiosk at every sign-in of every account. Only an administrator can switch the task off.
+    $task = @{
+        TaskName  = 'WorkshopKiosk'
+        Action    = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\cmd.exe" -Argument "/c `"$target\start.cmd`""
+        Trigger   = New-ScheduledTaskTrigger -AtLogOn
+        Principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545'
+        Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances Parallel -ExecutionTimeLimit ([TimeSpan]::Zero)
+    }
+    Register-ScheduledTask @task -Force | Out-Null
 } catch { Stop-Setup "$($_.Exception.Message) Take a photo of this window and call Deepanjal." }
 Write-Host "`nDONE. $answer School: $school." -ForegroundColor Green
 Write-Host 'Check it on the dashboard, under "Registered computers".'
 Write-Host "Date and time on this PC: $(Get-Date -Format 'dddd d MMMM yyyy, HH:mm'). Is it right?"
+Write-Host 'From the next sign-in on, the kiosk starts by itself and closes Chrome, Firefox, Brave and Opera, for every account, until it is removed.'
 Write-Host 'Next: step 3 on the guide (Edge).'
 exit 0

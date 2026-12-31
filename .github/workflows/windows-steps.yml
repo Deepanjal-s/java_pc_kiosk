@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 92fe3f2e79a56c3c24de893311da07ad2e9cb3be
+          ref: a215f7e09e071bf8cc2f4229ac160735830c071e
           path: kiosk
       - name: Build
         shell: pwsh
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 92fe3f2e79a56c3c24de893311da07ad2e9cb3be
+          ref: a215f7e09e071bf8cc2f4229ac160735830c071e
           path: kiosk
       - name: Real Edge
         shell: pwsh

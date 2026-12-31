@@ -48,8 +48,35 @@ $bad = 0; try { Invoke-WebRequest 'http://127.0.0.1:48731/kiosk/policy' -Headers
 $n = @(Get-Process $exe).Count; Start-Process $shell.CreateShortcut("$desk\Workshop kiosk.lnk").TargetPath; Start-Sleep 6; Check (@(Get-Process $exe).Count -eq $n) 'a second click does not start a second kiosk' "$n"
 $ok = $false; for ($i = 0; $i -lt 60 -and -not $ok; $i++) { $ok = (Get-Content "$dir\seen.txt" -ErrorAction SilentlyContinue | Select-Object -Last 1) -eq 'true'; Start-Sleep -Milliseconds 500 }; Check $ok 'the running kiosk tells the server that PC 2 is on'
 $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'kiosk is running') 'setup says so while the kiosk runs'
+# The kiosk starts by itself, and closes the listed browsers before anyone joins a class.
+function Kiosk($user) { @(Get-CimInstance Win32_Process -Filter "Name='$exe.exe'" | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq $user }) }
+function Until($seconds, $test) { for ($i = 0; $i -lt $seconds * 2; $i++) { if (& $test) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
+$chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"; $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+function Browser($path, $name, $as = @{}) { $arguments = "--headless=new --no-sandbox --remote-debugging-port=0 --user-data-dir=C:\share\$name about:blank"; Start-Process $path -ArgumentList $arguments -WorkingDirectory $share -PassThru @as }
+$t = Get-ScheduledTask -TaskName WorkshopKiosk; Check ($t.Triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' -and -not $t.Triggers[0].UserId -and $t.Principal.GroupId -match 'Users') 'the kiosk starts at every sign-in of every account' "$($t.Principal.GroupId)"
+@'
+$r = @{}; foreach ($a in '/change /tn WorkshopKiosk /disable', '/delete /tn WorkshopKiosk /f') { cmd /c "schtasks $a >nul 2>&1"; $r[$a] = $LASTEXITCODE }
+try { [IO.File]::AppendAllText("$env:ProgramData\LabControlStudentAgent\always-blocked.txt", 'x'); $r.list = 0 } catch { $r.list = 1 }; $r | ConvertTo-Json | Set-Content C:\share\task.json
+'@ | Set-Content "$share\t.ps1"
+Start-Process powershell.exe -Credential $cred -WorkingDirectory $share -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\share\t.ps1' -Wait; $s = Get-Content "$share\task.json" -Raw | ConvertFrom-Json
+Check (@($s.PSObject.Properties | Where-Object { $_.Value -eq 0 }).Count -eq 0 -and (Get-ScheduledTask -TaskName WorkshopKiosk).State -ne 'Disabled') 'a student cannot switch the start off or change the list' (($s | ConvertTo-Json) -replace '\s+', ' ')
+$b = Browser $chrome 'c1'; Check (Until 15 { $b.HasExited }) 'Chrome closes although nobody has joined a class'
+$b = Browser $edge 'e1'; Start-Sleep 8; Check (-not $b.HasExited) 'Edge stays open'; Stop-Process -Id $b.Id -Force -ErrorAction SilentlyContinue
+# A real sign-in of the student account, twice: the second one stands for the restart.
+Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 0; Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' UserAuthentication 0
+Start-Service TermService; Add-LocalGroupMember -SID S-1-5-32-555 -Member student
+New-Item -Force 'HKCU:\Software\Microsoft\Terminal Server Client' | Out-Null; Set-ItemProperty 'HKCU:\Software\Microsoft\Terminal Server Client' AuthenticationLevelOverride 0 -Type DWord
+& cmdkey /generic:TERMSRV/127.0.0.2 "/user:$env:COMPUTERNAME\student" "/pass:$pw" | Out-Null
+foreach ($round in 'first sign-in', 'sign-in after a restart') {
+    $rdp = Start-Process mstsc.exe -ArgumentList '/v:127.0.0.2 /w:1024 /h:768' -PassThru
+    $up = Until 90 { (Kiosk 'student').Count -gt 0 }; Check $up "$round`: the kiosk starts by itself for a student without administrator rights" ((& query user 2>&1 | Out-String) -replace '\s+', ' ')
+    if ($up) { Start-Sleep 8; $b = Browser $chrome 'c2' @{ Credential = $cred }; Check (Until 20 { $b.HasExited }) "$round`: Chrome of the student closes" }
+    foreach ($k in Kiosk 'student') { & logoff $k.SessionId }; Check (Until 40 { (Kiosk 'student').Count -eq 0 }) "$round`: signed out"
+    Stop-Process -Id $rdp.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 3
+}
+Check (@(Get-ChildItem 'C:\Users\student\AppData\Local\LabControlStudentAgent\pending' -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0) 'closing without a class makes no records to send'
 Start-Process $shell.CreateShortcut("$desk\Copy pairing code.lnk").TargetPath; Start-Sleep 3; Check ("$(Get-Clipboard)".Trim() -eq $code) 'the second shortcut copies the pairing code'
-$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-String; Check ($LASTEXITCODE -eq 0 -and -not (Test-Path C:\WorkshopKiosk) -and -not (Test-Path $data) -and -not (Test-Path "$desk\Workshop kiosk.lnk") -and -not (Get-Process $exe -ErrorAction SilentlyContinue)) 'remove takes everything away' $o.Trim()
+$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-String; Check ($LASTEXITCODE -eq 0 -and -not (Test-Path C:\WorkshopKiosk) -and -not (Test-Path $data) -and -not (Get-ScheduledTask -TaskName WorkshopKiosk -ErrorAction SilentlyContinue) -and -not (Test-Path "$desk\Workshop kiosk.lnk") -and -not (Get-Process $exe -ErrorAction SilentlyContinue)) 'remove takes everything away' $o.Trim()
 $r = Setup '2'; Check ($r.code -eq 0 -and (Pcs).Count -eq 1 -and (Pcs)[0].Split(' ')[1] -eq $first[0].Split(' ')[1] -and (Pcs)[0].Split(' ')[2] -ne $first[0].Split(' ')[2]) 'removed and installed again: the same PC 2, with a new key'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-Null
 New-Item -ItemType Directory $data | Out-Null; 'x' | Set-Content "$data\supabase.local.properties"; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'not from this kit') 'settings of another kiosk are not overwritten'
