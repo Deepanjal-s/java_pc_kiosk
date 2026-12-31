@@ -1,6 +1,14 @@
 # Removes what setup.ps1 put on this PC. Run as administrator.
+param([switch]$NoQuestions)
 $ErrorActionPreference = 'Stop'; $target = 'C:\WorkshopKiosk'; $data = Join-Path $env:ProgramData 'LabControlStudentAgent'
 try {
+    if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Right-click 9-REMOVE-AFTER-WORKSHOP.bat and choose "Run as administrator".' }
+    # Records wait in the account of the student and are sent by the kiosk. After the removal nobody sends them.
+    $waiting = @(Get-CimInstance Win32_UserProfile -Filter 'Special = FALSE' | ForEach-Object { Get-ChildItem "$($_.LocalPath)\AppData\Local\LabControlStudentAgent\pending" -Recurse -File -Filter *.json -ErrorAction SilentlyContinue }).Count
+    if ($waiting) {
+        Write-Host "$waiting records of this PC are not sent yet. Connect the internet, sign in to Windows as the student and wait 2 minutes." -ForegroundColor Yellow
+        if (-not $NoQuestions -and (Read-Host 'To remove the kiosk without sending them, type REMOVE').Trim() -ne 'REMOVE') { Write-Host 'Nothing was removed.'; exit 1 }
+    }
     # The watchdog first, or it would start the kiosk again.
     if (Get-ScheduledTask -TaskName WorkshopKioskWatch -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName WorkshopKioskWatch; Unregister-ScheduledTask -TaskName WorkshopKioskWatch -Confirm:$false; Start-Sleep 2 }
     if (Get-ScheduledTask -TaskName WorkshopKiosk -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName WorkshopKiosk -Confirm:$false }
@@ -20,6 +28,12 @@ try {
         if ($there) { & reg.exe delete $key /v DisableTaskMgr /f *> $null; $undone = $LASTEXITCODE -eq 0 }
         if ($loaded) { & reg.exe unload "HKU\$hive" *> $null }
         if (-not $undone) { throw "Task Manager could not be turned on again for account $sid." }
+    }
+    # Edge gets back the values from before the setup.
+    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+    foreach ($line in @(Get-Content "$data\edge-policies.txt" -ErrorAction SilentlyContinue)) {
+        if ($line -notmatch '^(InPrivateModeAvailability|BrowserGuestModeEnabled|BrowserAddProfileEnabled)=(\d*)$' -or -not (Test-Path $policy)) { continue }
+        if ($Matches[2]) { Set-ItemProperty $policy $Matches[1] ([int]$Matches[2]) -Type DWord } else { Remove-ItemProperty $policy $Matches[1] -ErrorAction SilentlyContinue }
     }
     $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
     foreach ($name in 'Workshop kiosk', 'Copy pairing code') { Remove-Item "$desktop\$name.lnk" -ErrorAction SilentlyContinue }

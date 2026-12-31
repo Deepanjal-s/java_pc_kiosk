@@ -25,9 +25,11 @@ function Hide-TaskManager($sid) {
     if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }
     Set-ItemProperty $key DisableTaskMgr 1 -Type DWord
 }
-$service = New-Object -ComObject Schedule.Service; $service.Connect()
-while ($true) {
+# After an hour it ends, and Windows starts a fresh one within a minute.
+$service = New-Object -ComObject Schedule.Service; $service.Connect(); $end = [DateTime]::UtcNow.AddHours(1)
+while ([DateTime]::UtcNow -lt $end) {
     try {
+        if ($end -gt [DateTime]::UtcNow.AddHours(1)) { break }   # the clock was set back
         $all = @(Get-Process); $now = [DateTime]::UtcNow
         $running = @($all | Where-Object { $_.ProcessName -eq 'LabControlStudentAgent' -and $_.Path -like 'C:\WorkshopKiosk\*' } | ForEach-Object { $_.SessionId })
         foreach ($session in $all | ForEach-Object { $_.SessionId } | Where-Object { $_ -gt 0 } | Sort-Object -Unique) {

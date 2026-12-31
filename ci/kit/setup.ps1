@@ -1,6 +1,6 @@
 # Sets up one lab PC: installs the kiosk and registers the PC with its number. Run as administrator.
 # The kit holds no login. The key the PC makes for itself is never shown.
-param([string]$Number, [switch]$NoQuestions)
+param([string]$Number, [switch]$NoQuestions, [switch]$Thawed)
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot; $target = 'C:\WorkshopKiosk'; $data = Join-Path $env:ProgramData 'LabControlStudentAgent'
 function Stop-Setup($text) {
@@ -9,6 +9,25 @@ function Stop-Setup($text) {
     Write-Host "`nSTOP: $text" -ForegroundColor Red; exit 1
 }
 try {
+    if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Stop-Setup 'A rule of the school limits PowerShell on this PC. The kiosk cannot be set up here. Ask the school IT.' }
+    if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Stop-Setup 'Right-click 1-SET-UP-THIS-PC.bat and choose "Run as administrator".' }
+    if (-not [Environment]::Is64BitProcess) { Stop-Setup 'This PC has a 32-bit Windows. The kiosk needs 64 bits. Use another PC.' }
+    $edge = @(${env:ProgramFiles(x86)}, $env:ProgramFiles | ForEach-Object { "$_\Microsoft\Edge\Application\msedge.exe" } | Where-Object { Test-Path -LiteralPath $_ })[0]
+    if (-not $edge) { Stop-Setup 'Microsoft Edge is not installed on this PC. Install it first.' }
+    if ((Get-Item -LiteralPath $edge).VersionInfo.FileMajorPart -lt 120) { Stop-Setup 'Microsoft Edge is too old. Open edge://settings/help, let it update, then run this file again.' }
+    if ((Get-PSDrive C).Free -lt 500MB) { Stop-Setup 'Less than 500 MB are free on drive C. Free some space first.' }
+    # A restore program would take the kiosk away at the next restart. It is only looked for, never changed.
+    $restore = @(Get-Service DFServ, SHDSERV -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName })
+    $restore += @(Get-CimInstance Win32_SystemDriver -Filter "Name='DeepFrz'" | ForEach-Object { 'Deep Freeze' })
+    if ((Get-CimInstance -Namespace root\standardcimv2\embedded -ClassName UWF_Filter -ErrorAction SilentlyContinue).CurrentEnabled) { $restore += 'Windows Unified Write Filter' }
+    if ($restore) {
+        Write-Host "This PC has a program that undoes changes at a restart: $(($restore | Sort-Object -Unique) -join ', ')." -ForegroundColor Yellow
+        if (-not $Thawed -and ($NoQuestions -or (Read-Host 'Is it switched off (thawed) right now? Type THAWED to go on').Trim() -ne 'THAWED')) { Stop-Setup 'Switch the restore program off first, restart, run this file again, and switch it on again afterwards. Nothing was changed.' }
+    }
+    # An administrator can end every block, so students need a standard account. Nothing is changed here.
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $admins = @(try { $all = @(Get-LocalGroupMember -SID S-1-5-32-544 | ForEach-Object { $_.SID.Value }); Get-LocalUser | Where-Object { $_.Enabled -and $_.SID.Value -in $all -and $_.SID.Value -ne $me -and $_.SID.Value -notlike '*-500' } | ForEach-Object { $_.Name } } catch { '(the list could not be read, please check it yourself)' })
+    if ($admins) { Write-Host "ATTENTION: these accounts are administrators: $($admins -join ', '). If students use one of them, they can switch the kiosk off." -ForegroundColor Yellow }
     foreach ($line in Get-Content "$kit\scripts\checksums.txt") {
         $sum, $file = $line -split '  ', 2
         if (-not (Test-Path -LiteralPath "$kit\$file") -or (Get-FileHash -LiteralPath "$kit\$file" -Algorithm SHA256).Hash -ne $sum) { Stop-Setup "A file on the USB stick is damaged or missing: $file. Copy the kit again." }
@@ -41,6 +60,8 @@ try {
     if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }
     New-Item -ItemType Directory -Force $target, $data | Out-Null
     Copy-Item "$kit\program\LabControlStudentAgent" $target -Recurse; Copy-Item "$kit\edge-extension" $target -Recurse; Copy-Item "$kit\scripts\watch.ps1" $target
+    # A kit from a download carries a mark that makes Windows ask at every start. Only our own copy is cleaned.
+    Get-ChildItem $target -Recurse -File | Unblock-File
     # Students may read and start the kiosk, only administrators may change it.
     foreach ($folder in $target, $data) { & icacls.exe $folder /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null; if ($LASTEXITCODE) { Stop-Setup "Could not set the access rights of $folder." } }
     Set-Content "$data\workshop-kit.txt" 'Set up by the workshop kit. 9-REMOVE-AFTER-WORKSHOP.bat removes this folder.'
@@ -64,7 +85,13 @@ timeout /t 5
     $shell = New-Object -ComObject WScript.Shell; $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
     foreach ($item in @('Workshop kiosk', 'start.cmd'), @('Copy pairing code', 'copy-code.cmd')) { $link = $shell.CreateShortcut("$desktop\$($item[0]).lnk"); $link.TargetPath = "$target\$($item[1])"; $link.WorkingDirectory = $target; $link.Save() }
     # Closed on this PC as long as the kiosk runs, also before a student signs in. Never put msedge.exe here.
-    Set-Content "$data\always-blocked.txt" 'chrome.exe', 'firefox.exe', 'brave.exe', 'opera.exe' -Encoding ascii
+    Set-Content "$data\always-blocked.txt" 'chrome.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'chromium.exe', 'arc.exe', 'ucbrowser.exe', 'duckduckgo.exe', 'waterfox.exe', 'librewolf.exe', 'maxthon.exe', 'avastbrowser.exe', 'avgbrowser.exe' -Encoding ascii
+    # Edge windows without the extension: InPrivate, guest and new profiles. The values from before are noted for the removal.
+    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; $before = "$data\edge-policies.txt"
+    if (-not (Test-Path $policy)) { New-Item $policy -Force | Out-Null }
+    $wanted = [ordered]@{ InPrivateModeAvailability = 1; BrowserGuestModeEnabled = 0; BrowserAddProfileEnabled = 0 }
+    if (-not (Test-Path $before)) { Set-Content $before ($wanted.Keys | ForEach-Object { "$_=$((Get-ItemProperty $policy).$_)" }) -Encoding ascii }
+    foreach ($name in $wanted.Keys) { Set-ItemProperty $policy $name $wanted[$name] -Type DWord }
     Write-Host "Registering this PC as $Number..."
     $ErrorActionPreference = 'Continue'
     $answer = (& "$target\LabControlStudentAgent\LabControlStudentAgent.exe" --register $Number 2>$null | Out-String).Trim(); $code = $LASTEXITCODE
@@ -85,14 +112,15 @@ timeout /t 5
         Action    = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$target\watch.ps1`""
         Trigger   = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)))
         Principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
-        Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
+        Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 65)
     }
     Register-ScheduledTask @watch -Force | Out-Null; Start-ScheduledTask -TaskName WorkshopKioskWatch
 } catch { Stop-Setup "$($_.Exception.Message) Take a photo of this window and call Deepanjal." }
 Write-Host "`nDONE. $answer School: $school." -ForegroundColor Green
 Write-Host 'Check it on the dashboard, under "Registered computers".'
 Write-Host "Date and time on this PC: $(Get-Date -Format 'dddd d MMMM yyyy, HH:mm'). Is it right?"
-Write-Host 'From the next sign-in on, the kiosk starts by itself and closes Chrome, Firefox, Brave and Opera, for every account, until it is removed.'
+Write-Host 'From the next sign-in on, the kiosk starts by itself and closes Chrome, Firefox and other browsers, for every account, until it is removed.'
 Write-Host 'If somebody ends the kiosk, it comes back within a minute. Task Manager is off for accounts without administrator rights.'
+Write-Host 'Edge opens no InPrivate and no guest windows until then.'
 Write-Host 'Next: step 3 on the guide (Edge).'
 exit 0

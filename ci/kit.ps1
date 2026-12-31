@@ -10,13 +10,24 @@ function Setup($number) { $n = if ($number) { "-Number", $number } else { @() };
 function Settings($url, $key, $more = '') { "# one file for all PCs`nSUPABASE_URL=$url`nSUPABASE_PUBLISHABLE_KEY=$key`n$more" | Set-Content "$kit\settings\school.properties" }
 function Pcs { , @(Get-Content "$dir\pcs.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'another computer' }) }
 $dev = 'https://vlgrrsmjezjnoimmwash.supabase.co'; $madeup = 'sb_publishable_madeup'
+$policies = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; if (-not (Test-Path $policies)) { New-Item $policies -Force | Out-Null }; Set-ItemProperty $policies InPrivateModeAvailability 2 -Type DWord
+function Edges { $p = Get-ItemProperty $policies; "$($p.InPrivateModeAvailability)/$($p.BrowserGuestModeEnabled)/$($p.BrowserAddProfileEnabled)" }
+$edgeBefore = Edges
 Settings 'https://someoneelse.supabase.co' $madeup; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'is not PVN Hostel' -and -not (Test-Path C:\WorkshopKiosk)) 'another project is refused'
 Settings $dev 'PLACEHOLDER-KEY'; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'not finished') 'unfinished settings are refused'
 Settings $dev 'sb_secret_madeup'; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'not finished') 'a secret key is refused'
 Settings $dev $madeup 'SUPABASE_KIOSK_PASSWORD=x'; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'Remove the other lines') 'a kit with a login is refused'
 Settings $dev $madeup; $r = Setup ''; Check ($r.code -eq 1 -and $r.text -match 'Type the number') 'no number is refused'
 Add-Content "$kit\edge-extension\options.js" ' '; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'damaged') 'damaged stick is noticed'; Copy-Item "$extension\options.js" "$kit\edge-extension\options.js" -Force
-$r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'No connection to the server') 'without the server: clear message, and the PC id could be read' $r.text.Trim()
+# A made-up service with the name of a restore program. It is never started.
+& sc.exe create DFServ binPath= C:\madeup.exe DisplayName= "Deep Freeze (made up)" | Out-Null
+$r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'Switch the restore program off first' -and -not (Test-Path C:\WorkshopKiosk) -and -not (Test-Path $data)) 'a restore program stops the setup before anything is copied'
+$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\setup.ps1" -NoQuestions -Thawed -Number 2 2>&1 | Out-String; Check ($o -match 'No connection to the server') 'if it is thawed, the setup goes on'
+& sc.exe delete DFServ | Out-Null
+$labPassword = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid().ToString('N').Substring(0, 12)) -AsPlainText -Force; New-LocalUser labadmin -Password $labPassword | Out-Null; Add-LocalGroupMember -SID S-1-5-32-544 -Member labadmin
+foreach ($f in "$kit\program\$exe\$exe.exe", "$kit\edge-extension\manifest.json", "$kit\scripts\setup.ps1") { Set-Content -LiteralPath $f -Stream Zone.Identifier "[ZoneTransfer]`r`nZoneId=3" }
+$r = Setup '2'; $names = [regex]::Match($r.text, 'administrators: ([^.]*)').Groups[1].Value; Check ($names -match 'labadmin' -and $names -notmatch $env:USERNAME) 'setup names another administrator' $names; Remove-LocalUser labadmin
+Check ($r.code -eq 1 -and $r.text -match 'No connection to the server') 'without the server: clear message, and the PC id could be read' $r.text.Trim()
 
 # The stand-in for the school's server. The kiosk trusts it only through this test's certificate.
 $dir = Join-Path $env:RUNNER_TEMP 'school'; New-Item -ItemType Directory -Force $dir | Out-Null; $bin = Join-Path $env:JAVA_HOME_17_X64 'bin'
@@ -25,6 +36,8 @@ $dir = Join-Path $env:RUNNER_TEMP 'school'; New-Item -ItemType Directory -Force 
 $srv = Start-Process "$bin\java.exe" -ArgumentList "`"$PSScriptRoot\FakeSchool.java`"", "`"$dir`"" -PassThru -RedirectStandardOutput "$dir\s1" -RedirectStandardError "$dir\s2"; for ($i = 0; $i -lt 80 -and -not (Select-String ready "$dir\s1" -Quiet); $i++) { Start-Sleep -Milliseconds 250 }
 $r = Setup '7'; Check ($r.code -eq 1 -and $r.text -match 'already registered from another computer' -and -not (Test-Path "$data\pc.properties")) 'a number of another computer is refused'
 $r = Setup '2'; Check ($r.code -eq 0 -and $r.text -match 'DONE. Registered. This is PC 2') 'setup works with only a number' $(if ($r.code) { $r.text }); $first = Pcs
+Check (-not (Get-ChildItem C:\WorkshopKiosk -Recurse -File | Where-Object { Get-Item -LiteralPath $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue })) 'a kit from a download works, the copy has no mark'
+Check ((Edges) -eq '1/0/0' -and $edgeBefore -eq '2//') 'Edge opens no InPrivate, guest or new profile windows' "$edgeBefore then $(Edges)"
 $code = Get-Content "$data\pairing-code.txt" -Raw; $key = @(Get-Content "$data\pc.properties" | Where-Object { $_ -match '^PC_KEY=' })[0].Substring(7)
 Check ($code -match '^[A-Za-z0-9_-]{43}$' -and $key -match '^[0-9a-f]{64}$') 'pairing code and own key are made'; Check (-not $r.text.Contains($key) -and -not $r.text.Contains($code)) 'neither is on the screen'
 $r = Setup ''; Check ($r.code -eq 0 -and $r.text -match 'This is PC 2' -and (Get-Content "$data\pairing-code.txt" -Raw) -eq $code) 'second setup keeps the number and the pairing code'
@@ -109,14 +122,16 @@ foreach ($k in Kiosk 'teacher') { & logoff $k.SessionId }; Stop-Process -Id $rdp
 $b = Browser $chrome 'c3' @{ Credential = $cred }; Start-Sleep 8; Check (-not $b.HasExited) 'without the kiosk, Chrome of the student stays open'; Stop-Process -Id $b.Id -Force -ErrorAction SilentlyContinue
 Check (@(Get-ChildItem 'C:\Users\student\AppData\Local\LabControlStudentAgent\pending' -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0) 'closing without a class makes no records to send'
 Start-Process $shell.CreateShortcut("$desk\Copy pairing code.lnk").TargetPath; Start-Sleep 3; Check ("$(Get-Clipboard)".Trim() -eq $code) 'the second shortcut copies the pairing code'
+$wait = 'C:\Users\student\AppData\Local\LabControlStudentAgent\pending'; New-Item -ItemType Directory -Force $wait | Out-Null; Set-Content "$wait\x.json" '{}'
 $sid = (Get-LocalUser student).SID.Value; $marked = @(Get-Content "$data\task-manager-off.txt"); Check ($marked.Count -eq 1 -and $marked[0] -eq $sid) 'the list for the removal names only the student' $marked.Count
 function Offline { & reg.exe load HKU\look C:\Users\student\NTUSER.DAT *> $null; if ($LASTEXITCODE) { return 'not readable' }; & reg.exe query HKU\look\Software\Microsoft\Windows\CurrentVersion\Policies\System /v DisableTaskMgr *> $null; $v = if ($LASTEXITCODE) { 'on' } else { 'off' }; & reg.exe unload HKU\look *> $null; $v }
 Until 40 { -not (Test-Path "Registry::HKEY_USERS\$sid") } | Out-Null; $was = Offline
-$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-String; Check ($LASTEXITCODE -eq 0 -and -not (Test-Path C:\WorkshopKiosk) -and -not (Test-Path $data) -and -not (Get-ScheduledTask -TaskName WorkshopKiosk -ErrorAction SilentlyContinue) -and -not (Test-Path "$desk\Workshop kiosk.lnk") -and -not (Get-Process $exe -ErrorAction SilentlyContinue)) 'remove takes everything away' $o.Trim()
+$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" -NoQuestions 2>&1 | Out-String; $code9 = $LASTEXITCODE; Check ($o -match "1 records of this PC are not sent yet" -and (Test-Path "$wait\x.json")) "the removal says how many records wait"; Check ($code9 -eq 0 -and -not (Test-Path C:\WorkshopKiosk) -and -not (Test-Path $data) -and -not (Get-ScheduledTask -TaskName WorkshopKiosk -ErrorAction SilentlyContinue) -and -not (Test-Path "$desk\Workshop kiosk.lnk") -and -not (Get-Process $exe -ErrorAction SilentlyContinue)) 'remove takes everything away' $o.Trim()
+Check ((Edges) -eq $edgeBefore) 'Edge has its old settings again' (Edges)
 Check ($was -eq 'off' -and (Offline) -eq 'on') 'remove turns Task Manager on again, also when the student is signed out' "$was"
 Start-Sleep 70; Check (-not (Get-ScheduledTask -TaskName WorkshopKioskWatch -ErrorAction SilentlyContinue) -and (Watchdog).Count -eq 0 -and -not (Get-Process $exe -ErrorAction SilentlyContinue)) 'a minute after the removal nothing has come back'
 $b = Browser $chrome 'c4'; Start-Sleep 8; Check (-not $b.HasExited) 'after the removal, Chrome stays open'; Stop-Process -Id $b.Id -Force -ErrorAction SilentlyContinue
 $r = Setup '2'; Check ($r.code -eq 0 -and (Pcs).Count -eq 1 -and (Pcs)[0].Split(' ')[1] -eq $first[0].Split(' ')[1] -and (Pcs)[0].Split(' ')[2] -ne $first[0].Split(' ')[2]) 'removed and installed again: the same PC 2, with a new key'
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-Null
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" -NoQuestions 2>&1 | Out-Null
 New-Item -ItemType Directory $data | Out-Null; 'x' | Set-Content "$data\supabase.local.properties"; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'not from this kit') 'settings of another kiosk are not overwritten'
 exit $script:failed
