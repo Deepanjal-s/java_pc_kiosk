@@ -214,7 +214,8 @@ stops a running kiosk, replaces the program and keeps `policy.json`.
 
 `%ProgramData%\LabControlStudentAgent\always-blocked.txt` (Linux: `~/.kiosk/always-blocked.txt`) lists
 apps that `--student` closes from its start on, also before a student signs in: one name per line, for example
-`chrome.exe`. Only administrators should be able to change the file. During a class the teacher's rules are added.
+`chrome.exe`. It also knows browsers that the teacher's rules don't, such as `vivaldi.exe` and `iexplore.exe`.
+Never put `msedge.exe` there. Only administrators should be able to change the file. During a class the teacher's rules are added.
 Without a class nothing is logged and nothing is sent. Without the file nothing is blocked before a class.
 
 ### Calls and rows
@@ -223,6 +224,10 @@ Made for schools on Supabase's free plan. In a class a PC checks the rules every
 records together every 45 seconds. Without a class it says every 5 minutes that it is on. An opened page is one
 row in `usage_logs`, a blocked page one row in `pc_activity_logs`. The same page counts again after 5 minutes.
 Addresses are cut at 500 characters and titles at 150.
+
+A wrong clock of the PC is corrected with the time in the server's answers. If Edge is in front for 3 minutes
+without a call from the extension, the window tells the student, and the teacher gets one row
+"Edge without the kiosk extension".
 
 ### Verification
 
@@ -420,7 +425,8 @@ extension replaces the values of parameters such as `token`, `code`, `password`,
 `session`, `key` and `auth` with `removed`. It also takes out user names in front
 of the site name, codes in reset and invitation links, known token formats and
 e-mail addresses. A secret in an unusual place can still get through. Addresses
-are cut at 2,000 characters and titles at 300. Test these rules with
+are cut at 500 characters and titles at 150. What stands after `#` is kept only if it
+begins with `/` or `!`. Test these rules with
 `node --test src/test/browser-extension/*.mjs`. Apply migration
 `20261230000200` before using a dashboard that shows the addresses.
 Already open pages can remain visible until the next navigation. Website
