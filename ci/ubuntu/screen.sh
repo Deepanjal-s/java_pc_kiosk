@@ -3,7 +3,7 @@
 export DISPLAY=$1 XAUTHORITY=$XDG_RUNTIME_DIR/screen-key
 rm -f "$XAUTHORITY"; xauth -q -f "$XAUTHORITY" add "$DISPLAY" . "$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
 server=Xvfb; [ -x /srv/school/Xorg ] && server=/srv/school/Xorg   # the same program under the name of a real screen server
-"$server" "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -auth "$XAUTHORITY" & screen=$!
+"$server" "$DISPLAY" -screen 0 1280x800x24 -noreset -nolisten tcp -auth "$XAUTHORITY" & screen=$!
 trap 'kill $screen' EXIT; trap exit TERM   # signing out closes the screen
 until xdpyinfo > /dev/null 2>&1; do kill -0 $screen || exit 1; sleep 0.2; done
 if command -v openbox > /dev/null; then openbox & fi   # tells which window is in front, like a desktop
