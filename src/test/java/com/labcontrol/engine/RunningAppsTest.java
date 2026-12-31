@@ -13,6 +13,7 @@ public class RunningAppsTest extends TestCase {
     public void testNames() {
         assertEquals("notepad.exe", RunningApps.name("C:\\Windows\\System32\\Notepad.EXE", true));
         assertEquals("firefox.exe", RunningApps.name("/snap/firefox/8969/usr/lib/firefox/firefox", false));
+        assertEquals("firefox.exe", RunningApps.name("/opt/workshop-kiosk/firefox/firefox-bin", false));
         assertEquals("chrome.exe", RunningApps.name("/opt/google/chrome/chrome (deleted)", false));
         assertEquals("gedit", RunningApps.name("/usr/bin/gedit", false));
         assertEquals("notepad.exe", RunningApps.name("notepad.exe", false));

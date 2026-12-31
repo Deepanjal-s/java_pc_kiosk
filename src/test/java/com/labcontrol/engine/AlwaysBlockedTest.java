@@ -42,6 +42,8 @@ public class AlwaysBlockedTest extends TestCase {
         assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/snap/firefox/8969/usr/lib/firefox/firefox"));
         assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/home/a/firefox/firefox"));
         assertEquals("firefox.exe", AlwaysBlocked.onLinux("/opt/workshop-kiosk/firefox/firefox", "https://example.org/"));
+        assertEquals("firefox.exe", AlwaysBlocked.onLinux("/opt/workshop-kiosk/firefox/firefox-bin"));
+        assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/usr/lib/firefox/firefox-bin"));
         assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/opt/workshop-kiosk/firefox/firefox", "--safe-mode"));
         assertEquals("vivaldi.exe", AlwaysBlocked.onLinux("/opt/vivaldi/vivaldi-bin"));
         assertEquals("epiphany.exe", AlwaysBlocked.onLinux("/usr/bin/epiphany"));

@@ -25,7 +25,9 @@ final class RunningApps {
         if (windows) return file;
         // Linux adds this to a program that was updated while it runs.
         if (file.endsWith(" (deleted)")) file = file.substring(0, file.length() - " (deleted)".length());
-        return ManagedClass.MANAGED.contains(file + ".exe") ? file + ".exe" : file;
+        // Mozilla's own Firefox starts firefox, but runs as firefox-bin.
+        String plain = file.replaceFirst("-bin$", "") + ".exe";
+        return ManagedClass.MANAGED.contains(plain) ? plain : file;
     }
 
     /** All programs whose path this user may read, without the kiosk itself. */
