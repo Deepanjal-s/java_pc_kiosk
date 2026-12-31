@@ -6,9 +6,18 @@ import com.labcontrol.model.Policy;
 import java.io.File;
 
 public class PolicyManager {
-    private static final String FILE = "policy.json";
     private final ObjectMapper mapper = new ObjectMapper();
+    private final File file;
 
+    public PolicyManager() {
+        this(new File("policy.json"));
+    }
+
+    PolicyManager(File file) {
+        this.file = file;
+    }
+
+    /** A new policy file blocks Edge. Whoever manages the PC can take it off the list. */
     public Policy createDefaultPolicy() {
         Policy policy = new Policy();
         policy.mode = "LOCKED";
@@ -19,16 +28,12 @@ public class PolicyManager {
 
     public Policy load() {
         try {
-            File f = new File(FILE);
-            if (!f.exists()) {
+            if (!file.exists()) {
                 return createDefaultPolicy();
             }
-            Policy policy = mapper.readValue(f, Policy.class);
+            Policy policy = mapper.readValue(file, Policy.class);
             if (policy.blockedApps == null) {
                 policy.blockedApps = new java.util.ArrayList<>();
-            }
-            if (!policy.blockedApps.contains("msedge.exe")) {
-                policy.blockedApps.add("msedge.exe");
             }
             if ("OPEN".equals(policy.mode)) {
                 policy.mode = "LOCKED";
@@ -42,7 +47,7 @@ public class PolicyManager {
     public void save(Policy policy) {
         try {
             mapper.writerWithDefaultPrettyPrinter()
-                    .writeValue(new File(FILE), policy);
+                    .writeValue(file, policy);
         } catch (Exception e) {
             e.printStackTrace();
         }

@@ -50,7 +50,7 @@ A Java-based system designed to manage and control application usage in school/c
 
 
 ### Example Usage
--block-app calculator.exe
+-block-app CalculatorApp.exe
 -block-app chrome.exe
 -block-site facebook.com
 -start
@@ -61,7 +61,8 @@ A Java-based system designed to manage and control application usage in school/c
 ## Working Flow
 
 1. User defines restrictions using CLI commands
-2. Configuration is stored in `policy.json`
+2. Configuration is stored in `policy.json`. Only the programs listed there are
+   closed, by their exact file name. A new file lists Microsoft Edge (`msedge.exe`)
 3. Process monitoring engine starts execution
 4. System continuously checks running processes
 5. If a blocked application is detected, it is terminated immediately
@@ -198,7 +199,7 @@ stops a running kiosk, replaces the program and keeps `policy.json`.
 
 1. Run `mvn test` for the monitor helpers and local HTTP retry and payload test.
 2. In a test kiosk session, start both monitors. After one polling interval,
-   open an allowed app such as Notepad, then a known blocked app such as Edge.
+   open an allowed app such as Notepad, then an app listed in `policy.json`.
    Confirm that the policy terminates the blocked process and that SQL Editor
    shows an `OPENED` and a `BLOCKED` row in `pc_activity_logs`. Check
    `usage_logs` for the test class and student.
