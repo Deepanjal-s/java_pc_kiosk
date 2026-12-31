@@ -14,7 +14,11 @@ browser=$(cat "$D/browser.txt" 2>/dev/null || echo 'the browser')
 # The watchdog first, or it would start the kiosk again.
 systemctl disable --now --quiet workshop-kiosk 2>/dev/null || true
 rm -f /etc/systemd/system/workshop-kiosk.service; systemctl daemon-reload
-for p in $(pgrep -x java); do if [[ $(readlink "/proc/$p/exe") == "$T"/* ]]; then kill -9 "$p"; fi; done
+for p in $(pgrep -x "java|firefox|firefox-bin"); do if [[ $(readlink "/proc/$p/exe") == "$T"/* ]]; then kill -9 "$p"; fi; done
 rm -f /etc/opt/{edge,chrome}/policies/managed/workshop-kiosk.json /usr/share/applications/workshop-kiosk{,-code}.desktop
+if [[ -e $D/firefox-policies-before.json ]]; then mkdir -p /etc/firefox/policies; mv "$D/firefox-policies-before.json" /etc/firefox/policies/policies.json; fi
+for f in /usr/local/share/applications/{firefox,firefox_firefox,workshop-firefox}.desktop; do if grep -qs '^X-Workshop-Kiosk' "$f"; then rm "$f"; fi; done
+if [[ -e /etc/apparmor.d/workshop-kiosk-firefox ]]; then apparmor_parser -R /etc/apparmor.d/workshop-kiosk-firefox || true; rm /etc/apparmor.d/workshop-kiosk-firefox; fi
 rm -rf "$T" "$E"
-printf '\e[32mRemoved. Now open %s, Extensions, and remove "Lab Control Managed Websites" there.\e[0m\n' "$browser"
+if [[ $browser == Firefox* ]]; then printf '\e[32mRemoved. The Firefox of this PC works as before.\e[0m\n'
+else printf '\e[32mRemoved. Now open %s, Extensions, and remove "Lab Control Managed Websites" there.\e[0m\n' "$browser"; fi
