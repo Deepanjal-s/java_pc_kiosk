@@ -176,15 +176,18 @@ Use [the configuration template](.env.example) for either setup. For Task
 Scheduler or a Windows service wrapper, put the values in
 `%ProgramData%\LabControlStudentAgent\supabase.local.properties`. Restrict the
 file and its directory with NTFS permissions to Administrators, SYSTEM, and the
-account that runs the kiosk as needed. Give the kiosk account read access and
-administrators write access. Use Java properties escaping for literal
+accounts that use the kiosk. The kiosk runs in the account that signs in, so each
+of these accounts needs read access. Without it, apps are still closed but nothing
+is logged. Only administrators need write access. Use Java properties escaping for literal
 backslashes and leading spaces. Restart the task or service after changes. Keep
 the database password and privileged API keys out of this configuration and out
 of the distribution.
 
-The existing Windows installer registers a scheduled task at logon. To build
-and install its package, run these commands from the repository root, using an
-administrator shell for installation.
+The Windows installer registers a scheduled task that starts the kiosk in every
+account at sign-in. To build and install its package, run these commands, using
+an administrator shell for installation. From the ZIP, run
+`Install-LabControlStudentAgent.bat` as administrator instead. Installing again
+stops a running kiosk, replaces the program and keeps `policy.json`.
 
 ```powershell
 .\scripts\build-windows-installer.ps1
