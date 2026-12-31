@@ -2,7 +2,7 @@
 # build.sh <kiosk source folder> <kit folder>: makes the kit for Ubuntu. Needs Maven and a Java 17 JDK.
 set -euo pipefail
 HERE=$(dirname "$(readlink -f "$0")"); SRC=$(readlink -f "$1"); mkdir -p "$2"; KIT=$(readlink -f "$2"); W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-[[ -n ${SKIP_BUILD:-} ]] || (cd "$SRC" && mvn -q -B package)
+[[ -n ${SKIP_BUILD:-} ]] || (cd "$SRC" && mvn -q -B -Dmaven.test.skip=true package)   # the tests run in the Windows job; the newest Maven refuses JUnit 3
 "${JAVA_HOME:?}/bin/jlink" --add-modules java.desktop,java.net.http,java.naming,java.management,java.sql,jdk.httpserver,jdk.crypto.ec,jdk.unsupported,jdk.charsets --strip-java-debug-attributes --no-man-pages --no-header-files --compress=2 --output "$W/runtime"
 cp "$SRC/target/LabControlStudentAgent-1.0.0.jar" "$W/kiosk.jar"
 mkdir -p "$KIT/ubuntu" "$KIT/settings"; tar -czf "$KIT/ubuntu/program.tar.gz" -C "$W" runtime kiosk.jar
