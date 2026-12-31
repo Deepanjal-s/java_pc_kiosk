@@ -3,14 +3,17 @@
 param([string]$Number, [switch]$NoQuestions)
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot; $target = 'C:\WorkshopKiosk'; $data = Join-Path $env:ProgramData 'LabControlStudentAgent'
-function Stop-Setup($text) { Write-Host "`nSTOP: $text" -ForegroundColor Red; exit 1 }
+function Stop-Setup($text) {
+    # The watchdog of an earlier setup goes on.
+    if (Get-ScheduledTask -TaskName WorkshopKioskWatch -ErrorAction SilentlyContinue) { Enable-ScheduledTask -TaskName WorkshopKioskWatch | Out-Null; Start-ScheduledTask -TaskName WorkshopKioskWatch }
+    Write-Host "`nSTOP: $text" -ForegroundColor Red; exit 1
+}
 try {
     foreach ($line in Get-Content "$kit\scripts\checksums.txt") {
         $sum, $file = $line -split '  ', 2
         if (-not (Test-Path -LiteralPath "$kit\$file") -or (Get-FileHash -LiteralPath "$kit\$file" -Algorithm SHA256).Hash -ne $sum) { Stop-Setup "A file on the USB stick is damaged or missing: $file. Copy the kit again." }
     }
     if (Get-ScheduledTask -TaskName LabControlStudentAgent -ErrorAction SilentlyContinue) { Stop-Setup 'Another kiosk is already installed on this PC. Call Deepanjal.' }
-    if (Get-Process LabControlStudentAgent -ErrorAction SilentlyContinue) { Stop-Setup 'The kiosk is running. Close its black window first, then run this file again.' }
 
     $settings = "$kit\settings\school.properties"
     if (-not (Test-Path -LiteralPath $settings)) { Stop-Setup 'The file settings\school.properties is missing on the USB stick.' }
@@ -32,9 +35,12 @@ try {
     if ((Test-Path $old) -and -not (Test-Path "$data\workshop-kit.txt")) { Stop-Setup 'This PC already has kiosk settings that are not from this kit. Call Deepanjal.' }
 
     Write-Host 'Copying the kiosk...'
+    # A running kiosk is closed here. Pages not sent yet wait on the disk and are sent later.
+    if (Get-ScheduledTask -TaskName WorkshopKioskWatch -ErrorAction SilentlyContinue) { Disable-ScheduledTask -TaskName WorkshopKioskWatch | Out-Null; Stop-ScheduledTask -TaskName WorkshopKioskWatch }
+    Get-Process LabControlStudentAgent -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target\*" } | Stop-Process -Force; Start-Sleep 2
     if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }
     New-Item -ItemType Directory -Force $target, $data | Out-Null
-    Copy-Item "$kit\program\LabControlStudentAgent" $target -Recurse; Copy-Item "$kit\edge-extension" $target -Recurse
+    Copy-Item "$kit\program\LabControlStudentAgent" $target -Recurse; Copy-Item "$kit\edge-extension" $target -Recurse; Copy-Item "$kit\scripts\watch.ps1" $target
     # Students may read and start the kiosk, only administrators may change it.
     foreach ($folder in $target, $data) { & icacls.exe $folder /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null; if ($LASTEXITCODE) { Stop-Setup "Could not set the access rights of $folder." } }
     Set-Content "$data\workshop-kit.txt" 'Set up by the workshop kit. 9-REMOVE-AFTER-WORKSHOP.bat removes this folder.'
@@ -73,10 +79,20 @@ timeout /t 5
         Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances Parallel -ExecutionTimeLimit ([TimeSpan]::Zero)
     }
     Register-ScheduledTask @task -Force | Out-Null
+    # The watchdog. It runs as SYSTEM, so a student cannot end it. If it stops, Windows starts it again within a minute.
+    $watch = @{
+        TaskName  = 'WorkshopKioskWatch'
+        Action    = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$target\watch.ps1`""
+        Trigger   = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)))
+        Principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+        Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
+    }
+    Register-ScheduledTask @watch -Force | Out-Null; Start-ScheduledTask -TaskName WorkshopKioskWatch
 } catch { Stop-Setup "$($_.Exception.Message) Take a photo of this window and call Deepanjal." }
 Write-Host "`nDONE. $answer School: $school." -ForegroundColor Green
 Write-Host 'Check it on the dashboard, under "Registered computers".'
 Write-Host "Date and time on this PC: $(Get-Date -Format 'dddd d MMMM yyyy, HH:mm'). Is it right?"
 Write-Host 'From the next sign-in on, the kiosk starts by itself and closes Chrome, Firefox, Brave and Opera, for every account, until it is removed.'
+Write-Host 'If somebody ends the kiosk, it comes back within a minute. Task Manager is off for accounts without administrator rights.'
 Write-Host 'Next: step 3 on the guide (Edge).'
 exit 0

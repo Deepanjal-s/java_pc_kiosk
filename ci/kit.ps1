@@ -47,7 +47,8 @@ Check ($h.StatusCode -eq 200) 'the shortcut starts the kiosk and the extension c
 $bad = 0; try { Invoke-WebRequest 'http://127.0.0.1:48731/kiosk/policy' -Headers @{ Authorization = 'Bearer wrong' } -UseBasicParsing | Out-Null } catch { $bad = [int]$_.Exception.Response.StatusCode }; Check ($bad -eq 401) 'a wrong code is refused' $bad
 $n = @(Get-Process $exe).Count; Start-Process $shell.CreateShortcut("$desk\Workshop kiosk.lnk").TargetPath; Start-Sleep 6; Check (@(Get-Process $exe).Count -eq $n) 'a second click does not start a second kiosk' "$n"
 $ok = $false; for ($i = 0; $i -lt 60 -and -not $ok; $i++) { $ok = (Get-Content "$dir\seen.txt" -ErrorAction SilentlyContinue | Select-Object -Last 1) -eq 'true'; Start-Sleep -Milliseconds 500 }; Check $ok 'the running kiosk tells the server that PC 2 is on'
-$r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'kiosk is running') 'setup says so while the kiosk runs'
+$old = @(Get-Process $exe).Id; $r = Setup '2'; Check ($r.code -eq 0 -and -not (Get-Process -Id $old -ErrorAction SilentlyContinue)) 'setup closes a running kiosk by itself' $(if ($r.code) { $r.text })
+if (-not (Get-Process $exe -ErrorAction SilentlyContinue)) { Start-Process $shell.CreateShortcut("$desk\Workshop kiosk.lnk").TargetPath; Start-Sleep 8 }
 # The kiosk starts by itself, and closes the listed browsers before anyone joins a class.
 function Kiosk($user) { @(Get-CimInstance Win32_Process -Filter "Name='$exe.exe'" | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq $user }) }
 function Until($seconds, $test) { for ($i = 0; $i -lt $seconds * 2; $i++) { if (& $test) { return $true }; Start-Sleep -Milliseconds 500 }; $false }
@@ -67,17 +68,53 @@ Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' fDenyT
 Start-Service TermService; Add-LocalGroupMember -SID S-1-5-32-555 -Member student
 New-Item -Force 'HKCU:\Software\Microsoft\Terminal Server Client' | Out-Null; Set-ItemProperty 'HKCU:\Software\Microsoft\Terminal Server Client' AuthenticationLevelOverride 0 -Type DWord
 & cmdkey /generic:TERMSRV/127.0.0.2 "/user:$env:COMPUTERNAME\student" "/pass:$pw" | Out-Null
+function Watchdog { @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*WorkshopKiosk\watch.ps1*' }) }
+function Policy($user) { $sid = (Get-LocalUser $user).SID.Value; (Get-ItemProperty "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Policies\System" -ErrorAction SilentlyContinue).DisableTaskMgr }
+function Log { "$(Get-Content C:\WorkshopKiosk\watch.log -ErrorAction SilentlyContinue)" }
+function Ended($who, $as) {   # ends the kiosk the way that person can, and measures how long it stays away
+    $before = @((Kiosk $who).ProcessId); Start-Process cmd.exe -ArgumentList "/c taskkill /F /IM $exe.exe /FI `"USERNAME eq $who`"" -WorkingDirectory $share -Wait @as
+    $gone = Until 5 { -not (Get-Process -Id $before -ErrorAction SilentlyContinue) }; $clock = [Diagnostics.Stopwatch]::StartNew()
+    $back = Until 60 { (Kiosk $who).Count -gt 0 }; [pscustomobject]@{ ok = $gone -and $back; text = "gone=$gone back=$back after $([int]$clock.Elapsed.TotalSeconds) s $(Log)" }
+}
+@'
+$r = @{}; foreach ($a in '/end /tn WorkshopKioskWatch', '/change /tn WorkshopKioskWatch /disable', '/delete /tn WorkshopKioskWatch /f') { cmd /c "schtasks $a >nul 2>&1"; $r[$a] = $LASTEXITCODE }
+cmd /c "taskkill /F /PID $(Get-Content C:\share\watch.pid) >nul 2>&1"; $r.kill = $LASTEXITCODE
+cmd /c 'reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System /v DisableTaskMgr /t REG_DWORD /d 0 /f >nul 2>&1'; $r.policy = $LASTEXITCODE
+try { [IO.File]::AppendAllText('C:\WorkshopKiosk\watch.ps1', '#'); $r.script = 0 } catch { $r.script = 1 }; $r | ConvertTo-Json | Set-Content C:\share\watch.json
+'@ | Set-Content "$share\w.ps1"
 foreach ($round in 'first sign-in', 'sign-in after a restart') {
     $rdp = Start-Process mstsc.exe -ArgumentList '/v:127.0.0.2 /w:1024 /h:768' -PassThru
     $up = Until 90 { (Kiosk 'student').Count -gt 0 }; Check $up "$round`: the kiosk starts by itself for a student without administrator rights" ((& query user 2>&1 | Out-String) -replace '\s+', ' ')
     if ($up) { Start-Sleep 8; $b = Browser $chrome 'c2' @{ Credential = $cred }; Check (Until 20 { $b.HasExited }) "$round`: Chrome of the student closes" }
+    if ($up -and $round -eq 'first sign-in') {
+        Check (Until 30 { (Policy 'student') -eq 1 }) 'Task Manager is off for the student' (Log)
+        foreach ($time in 1, 2) { $r = Ended 'student' @{ Credential = $cred }; Check $r.ok "the student ends the kiosk, it comes back within 60 seconds ($time)" $r.text }
+        Start-Sleep 15; $roots = @(Kiosk 'student' | Where-Object { $p = $_.ParentProcessId; -not (Kiosk 'student' | Where-Object { $_.ProcessId -eq $p }) }); Check ($roots.Count -eq 1) 'only one kiosk runs afterwards' $roots.Count
+        $b = Browser $chrome 'c5' @{ Credential = $cred }; Check (Until 20 { $b.HasExited }) 'after it came back, Chrome of the student closes'
+        "$((Watchdog)[0].ProcessId)" | Set-Content "$share\watch.pid"
+        Start-Process powershell.exe -Credential $cred -WorkingDirectory $share -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\share\w.ps1' -Wait; $s = Get-Content "$share\watch.json" -Raw | ConvertFrom-Json
+        Check (@($s.PSObject.Properties | Where-Object { $_.Value -eq 0 }).Count -eq 0 -and (Watchdog).Count -eq 1 -and (Policy 'student') -eq 1) 'the student cannot stop the watchdog or turn Task Manager on' (($s | ConvertTo-Json) -replace '\s+', ' ')
+        (Watchdog) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Check (Until 75 { (Watchdog).Count -eq 1 }) 'a stopped watchdog is started again by Windows'
+    }
     foreach ($k in Kiosk 'student') { & logoff $k.SessionId }; Check (Until 40 { (Kiosk 'student').Count -eq 0 }) "$round`: signed out"
     Stop-Process -Id $rdp.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 3
 }
+# A teacher with administrator rights.
+New-LocalUser teacher -Password $sec | Out-Null; Add-LocalGroupMember -SID S-1-5-32-544 -Member teacher
+& cmdkey /generic:TERMSRV/127.0.0.3 "/user:$env:COMPUTERNAME\teacher" "/pass:$pw" | Out-Null; $rdp = Start-Process mstsc.exe -ArgumentList '/v:127.0.0.3 /w:1024 /h:768' -PassThru
+$up = Until 90 { (Kiosk 'teacher').Count -gt 0 }; Check $up 'the kiosk starts for an administrator too'; Start-Sleep 25
+Check ($up -and (Policy 'teacher') -ne 1) 'an administrator keeps Task Manager'
+if ($up) { $r = Ended 'teacher' @{}; Check $r.ok 'an administrator ends the kiosk, it comes back too' $r.text }
+foreach ($k in Kiosk 'teacher') { & logoff $k.SessionId }; Stop-Process -Id $rdp.Id -Force -ErrorAction SilentlyContinue; Until 40 { (Kiosk 'teacher').Count -eq 0 } | Out-Null
 $b = Browser $chrome 'c3' @{ Credential = $cred }; Start-Sleep 8; Check (-not $b.HasExited) 'without the kiosk, Chrome of the student stays open'; Stop-Process -Id $b.Id -Force -ErrorAction SilentlyContinue
 Check (@(Get-ChildItem 'C:\Users\student\AppData\Local\LabControlStudentAgent\pending' -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0) 'closing without a class makes no records to send'
 Start-Process $shell.CreateShortcut("$desk\Copy pairing code.lnk").TargetPath; Start-Sleep 3; Check ("$(Get-Clipboard)".Trim() -eq $code) 'the second shortcut copies the pairing code'
+$sid = (Get-LocalUser student).SID.Value; $marked = @(Get-Content "$data\task-manager-off.txt"); Check ($marked.Count -eq 1 -and $marked[0] -eq $sid) 'the list for the removal names only the student' $marked.Count
+function Offline { & reg.exe load HKU\look C:\Users\student\NTUSER.DAT *> $null; if ($LASTEXITCODE) { return 'not readable' }; & reg.exe query HKU\look\Software\Microsoft\Windows\CurrentVersion\Policies\System /v DisableTaskMgr *> $null; $v = if ($LASTEXITCODE) { 'on' } else { 'off' }; & reg.exe unload HKU\look *> $null; $v }
+Until 40 { -not (Test-Path "Registry::HKEY_USERS\$sid") } | Out-Null; $was = Offline
 $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-String; Check ($LASTEXITCODE -eq 0 -and -not (Test-Path C:\WorkshopKiosk) -and -not (Test-Path $data) -and -not (Get-ScheduledTask -TaskName WorkshopKiosk -ErrorAction SilentlyContinue) -and -not (Test-Path "$desk\Workshop kiosk.lnk") -and -not (Get-Process $exe -ErrorAction SilentlyContinue)) 'remove takes everything away' $o.Trim()
+Check ($was -eq 'off' -and (Offline) -eq 'on') 'remove turns Task Manager on again, also when the student is signed out' "$was"
+Start-Sleep 70; Check (-not (Get-ScheduledTask -TaskName WorkshopKioskWatch -ErrorAction SilentlyContinue) -and (Watchdog).Count -eq 0 -and -not (Get-Process $exe -ErrorAction SilentlyContinue)) 'a minute after the removal nothing has come back'
 $b = Browser $chrome 'c4'; Start-Sleep 8; Check (-not $b.HasExited) 'after the removal, Chrome stays open'; Stop-Process -Id $b.Id -Force -ErrorAction SilentlyContinue
 $r = Setup '2'; Check ($r.code -eq 0 -and (Pcs).Count -eq 1 -and (Pcs)[0].Split(' ')[1] -eq $first[0].Split(' ')[1] -and (Pcs)[0].Split(' ')[2] -ne $first[0].Split(' ')[2]) 'removed and installed again: the same PC 2, with a new key'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" 2>&1 | Out-Null
