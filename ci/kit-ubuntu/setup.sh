@@ -15,7 +15,7 @@ trap 'stop "Line $LINENO did not work. Take a photo of this window and call Deep
 [[ $(uname -m) == x86_64 ]] || stop 'The kiosk needs a 64-bit PC (x86_64). Use another PC.'
 [[ -d /run/systemd/system ]] || stop 'This Linux has no systemd. Use another PC.'
 . /etc/os-release; [[ " $ID ${ID_LIKE:-} " == *" ubuntu "* ]] || note "This is $PRETTY_NAME. The kit was tested only on Ubuntu."
-(($(df --output=avail -k /opt | tail -1) > 500000)) || stop 'Less than 500 MB are free. Free some space first.'
+(($(df --output=avail -k /opt | tail -1) > 800000)) || stop 'Less than 800 MB are free. Free some space first.'
 if [[ $(findmnt -no FSTYPE /) == overlay && ! $THAWED ]]; then stop 'This PC undoes all changes at a restart. Switch that off first, restart, and run this again. Nothing was changed.'; fi
 # An administrator can end every block, so students need a standard account. Nothing is changed here.
 admins=$(getent group sudo admin | cut -d: -f4 | tr ',' '\n' | grep -vx "${SUDO_USER:-root}" | sort -u | paste -sd, | sed 's/,/, /g' || true)
@@ -33,7 +33,8 @@ case ${url%/} in https://kvwjpzowmqhwlehrbxwx.supabase.co) school='PVN Hostel';;
 echo "School: $school"
 
 # One browser stays open and is recorded: the Firefox of this kit, which has the extension already. All others are closed.
-BROWSER=${BROWSER:-firefox}
+# A second setup keeps the browser of the first one.
+if [[ ! $BROWSER ]]; then case $(cat "$D/browser.txt" 2>/dev/null || true) in *Edge) BROWSER=edge;; *Chrome) BROWSER=chrome;; *) BROWSER=firefox;; esac; fi
 case $BROWSER in
     firefox) title='Firefox (workshop)' own=;;
     edge) title='Microsoft Edge' own=msedge.exe program=/opt/microsoft/msedge/msedge;;

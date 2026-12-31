@@ -9,6 +9,8 @@ while sleep 5; do
         while IFS='=' read -r key value; do case $key in User|Name|Type|Class|State) declare "$key=$value";; esac; done < <(loginctl show-session "$session" 2>/dev/null)
         [[ $Class == user && $State == active && $Type =~ ^(x11|wayland)$ && $User -ge 1000 && $User -ne 65534 ]] || continue
         running "$User" && continue
+        # A student can stop their own services. The system starts them again.
+        systemctl is-active --quiet "user@$User" || systemctl start "user@$User"
         # The desktop hands its display to the account's own manager. If not, a program of the account tells it.
         extra=()
         if ! as "$Name" "$User" systemctl --user show-environment 2>/dev/null | grep -q '^DISPLAY='; then
