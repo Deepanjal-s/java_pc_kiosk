@@ -83,7 +83,7 @@ for name in msedge chrome firefox other-firefox brave opera vivaldi chromium epi
 echo "${own:-firefox.exe}" > "$D/never-blocked.txt"
 # The kit's Firefox stands next to the one of the PC. The icons of the PC's Firefox open it until the removal.
 put_firefox() {
-    tar -xJf "$KIT/ubuntu/firefox-esr.tar.xz" -C "$T" --no-same-owner; cp "$KIT/ubuntu/kiosk.xpi" "$T/"; mkdir -p "$T/firefox/distribution"
+    tar -xJf "$KIT/ubuntu/firefox-esr.tar.xz" -C "$T" --no-same-owner && cp "$KIT/ubuntu/kiosk.xpi" "$T/" || stop 'Firefox could not be unpacked. Free some space and run this again.'; mkdir -p "$T/firefox/distribution"
     sed "s|@XPI@|$T/kiosk.xpi|; s|@TOKEN@|$(cat "$D/pairing-code.txt")|" "$KIT/ubuntu/policies.json" > "$T/firefox/distribution/policies.json"
     # Rules of the school for Firefox would win over ours. They come back with the removal.
     if [[ -e /etc/firefox/policies/policies.json ]]; then mv /etc/firefox/policies/policies.json "$D/firefox-policies-before.json"; fi
@@ -113,6 +113,7 @@ case $BROWSER in
     chrome) mkdir -p "$(dirname $chrome_policy)"; echo '{"IncognitoModeAvailability": 1, "BrowserGuestModeEnabled": false, "BrowserAddPersonEnabled": false}' > $chrome_policy;;
 esac
 echo "$title" > "$D/browser.txt"
+[[ -r /sys/class/dmi/id/product_uuid ]] || note 'The id of the mainboard cannot be read. If this PC is a copy of another one, check on the dashboard that both are there.'
 echo "Registering this PC as $NUMBER..."
 if ! answer=$(ProgramData=$E "$T/runtime/bin/java" -jar "$T/kiosk.jar" --register "$NUMBER" 2>/dev/null); then stop "The kiosk is installed, but the PC has no number yet. $answer
 Then run this again."; fi
