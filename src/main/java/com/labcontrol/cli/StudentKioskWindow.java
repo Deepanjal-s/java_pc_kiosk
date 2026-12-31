@@ -79,8 +79,7 @@ public final class StudentKioskWindow {
                 if (tray != null) tray.setToolTip("Lab Control - " + current);
             }
         }).start();
-        window.pack();
-        window.setSize(Math.max(630, window.getWidth()), window.getHeight());
+        fitWindow();
         window.setLocationRelativeTo(null);
         window.setVisible(true);
     }
@@ -161,9 +160,15 @@ public final class StudentKioskWindow {
         }
         if (!withPin.isSelected()) addField(newPassword.isSelected() ? "New password" : "Password", password);
         if (newPassword.isSelected()) addField("New password again", repeat);
-        if (window.isVisible()) window.pack();
         fields.revalidate();
         fields.repaint();
+        if (window.isVisible()) fitWindow();
+    }
+
+    /** Wide enough for the status text, also with a long name. */
+    private void fitWindow() {
+        window.pack();
+        window.setSize(Math.max(760, window.getWidth()), window.getHeight());
     }
 
     private void addField(String text, JTextField field) {
