@@ -3,7 +3,7 @@
 # Changes the whole machine, so only for a throwaway one. Usage: sudo CI=true JAVA_HOME=... bash ci/ubuntu-class.sh <kit folder> <chrome|firefox>
 [ "$CI" = true ] && [ "$(id -u)" = 0 ] && [ -d "$1" ] || { echo 'Only for a throwaway machine.'; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd); B=$2; app=/opt/workshop-kiosk; data=/etc/workshop-kiosk/LabControlStudentAgent; school=/srv/school; kit=/media/stick/kit; failed=0; export PATH="$JAVA_HOME/bin:$PATH"
-mkdir -p $school/drive "$kit"; cp -r "$1/." "$kit"; cp "$here"/ubuntu/{screen.sh,browser.cjs} $school; cp -r "$here/../node_modules" $school/ 2> /dev/null; javac -d $school/classes "$here/ubuntu/Drive.java"
+mkdir -p $school/drive "$kit"; cp -r "$1/." "$kit"; cp "$here"/ubuntu/{screen.sh,browser.cjs} $school; cp -r "$here/../node_modules" $school/ 2> /dev/null; cp "$(command -v Xvfb)" $school/Xorg; javac -d $school/classes "$here/ubuntu/Drive.java"
 echo '127.0.0.1 vlgrrsmjezjnoimmwash.supabase.co plants.test other.test blocked.test' >> /etc/hosts
 check() { local word=PASS; [ "$1" = 0 ] || { word=FAIL; failed=$((failed + 1)); }; echo "$word | $B: $2 | $(tr -s '\n ' '  ' <<< "$3" | cut -c 1-600)"; }
 finish() { [ $failed = 0 ] || { echo '--- window'; cat $school/drive/window; echo '--- calls and events'; tail -n 15 $school/calls.txt; tail -n 5 $school/events.txt | cut -c 1-1500; journalctl --no-pager -q -n 40 -u 'workshop-kiosk*'; tail -n 20 $school/browser.log; }; echo "$failed failed"; exit $failed; }
@@ -106,6 +106,13 @@ from=$(($(date +%s) * 1000)); start; sleep 32; visit http://plants.test/wayland 
 row ".kind == \"usage\" and .process_name == \"$exe\" and .timestamp >= $from and .usage_duration_seconds == null"; check $? "$name shows up as opened, without a time" "$(records | grep "$exe" | tail -n 2)"
 touch $school/class-over; within 200 says 'No active class'; check $? 'the end of the class reaches the PC' "$(shown)"
 
+echo '--- tricks'
+as pkill -STOP java; sleep 1; paused() { grep -q '^State:.*T' /proc/$(kiosks | head -1)/status; }; paused; was=$?; awake() { ! paused; }; [ $was = 0 ] && within 30 awake; check $? 'a paused kiosk goes on by itself' "paused before: $was"
+as systemctl --user set-environment DISPLAY=:99; as pkill -9 java; sleep 1; within 60 kiosk_on && sleep 8 && kiosk_on && says 'TITLE .*PC 4'; check $? 'with a false screen in their services the kiosk still comes back' "$(journalctl --no-pager -q -n 5 -u workshop-kiosk)"
+as systemctl --user set-environment DISPLAY=:5
+printf '#!/bin/bash\n/usr/bin/loginctl "$@" | sed s/^State=active/State=online/\n' > /usr/local/bin/loginctl; chmod 755 /usr/local/bin/loginctl; within 30 kiosk_off; check $? 'when somebody else uses the PC, the kiosk of the first student ends'
+rm /usr/local/bin/loginctl; within 30 kiosk_on; check $? 'and it is back when the first student returns'
+quit; sign_out; rm -f $school/drive/window; sign_in tty; check $? 'a desktop started by hand from a text screen gets the kiosk too' "$(loginctl list-sessions --no-legend)"
 echo '--- removal'
 quit; bash "$kit/9-REMOVE-UBUNTU.sh" --no-questions > $school/out 2>&1; [ $? = 0 ] && [ ! -e $app ] && [ ! -e /etc/workshop-kiosk ] && kiosk_off; check $? 'the removal works' "$(cat $school/out)"
 extra=$(find /home/student | sort | comm -13 $school/home-before - | grep -E '\.kiosk|workshop'); [ -z "$extra" ]; check $? 'nothing of the kiosk stays in the home folder' "$extra"

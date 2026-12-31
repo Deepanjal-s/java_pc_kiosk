@@ -140,7 +140,7 @@ for b in chrome firefox; do
     pairing=$(cat $data/pairing-code.txt); within 60 reached; check $? "with $b: the kiosk starts in the open session"
     only "with $b" ${b/firefox/workshop}
     if [ $b = firefox ]; then
-        browse workshop; loaded() { cat /home/student/profile-*/extensions.json 2> /dev/null | jq -se 'any(.[].addons[]; .id == "kiosk@pragament.local" and .active)' > /dev/null; }
+        browse workshop; loaded() { cat /home/student/.workshop-firefox/extensions.json 2> /dev/null | jq -se 'any(.[].addons[]; .id == "kiosk@pragament.local" and .active)' > /dev/null; }
         within 30 loaded; check $? "with firefox: the extension is in it and switched on"; running "$(file_of workshop)" | xargs -r kill -9 2> /dev/null
         for p in firefox firefox_firefox workshop-firefox; do grep -q "^Exec=$app/firefox.sh" /usr/local/share/applications/$p.desktop || break; done; check $? 'with firefox: the icons open the Firefox of the kit'
     fi
