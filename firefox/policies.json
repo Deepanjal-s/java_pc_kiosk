@@ -1,0 +1,26 @@
+{
+  "policies": {
+    "Preferences": {
+      "xpinstall.signatures.required": {"Value": false, "Status": "locked"},
+      "browser.profiles.enabled": {"Value": false, "Status": "locked"}
+    },
+    "ExtensionSettings": {
+      "*": {"installation_mode": "blocked"},
+      "kiosk@pragament.local": {"installation_mode": "force_installed", "install_url": "file://@XPI@", "updates_disabled": true}
+    },
+    "3rdparty": {"Extensions": {"kiosk@pragament.local": {"pairingToken": "@TOKEN@"}}},
+    "DisablePrivateBrowsing": true,
+    "BlockAboutConfig": true,
+    "BlockAboutProfiles": true,
+    "DisableProfileRefresh": true,
+    "DisableSafeMode": true,
+    "DisableProfileImport": true,
+    "DisableAppUpdate": true,
+    "DisableTelemetry": true,
+    "DontCheckDefaultBrowser": true,
+    "SkipTermsOfUse": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "UserMessaging": {"SkipOnboarding": true, "WhatsNew": false}
+  }
+}
