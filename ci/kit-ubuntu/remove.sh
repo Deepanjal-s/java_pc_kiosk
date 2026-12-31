@@ -24,7 +24,7 @@ rm -rf "$T" "$E"
 while IFS=: read -r _ _ id _ _ home _; do
     ((id >= 1000 && id != 65534)) && [[ -d $home && $home != / ]] || continue
     rm -rf --one-file-system "$home/.workshop-firefox"
-    [[ $(find "$home/.kiosk/pending" -name '*.json*' 2>/dev/null) ]] || rm -rf --one-file-system "$home/.kiosk"
+    if [[ $(find "$home/.kiosk/pending" -name '*.json*' 2>/dev/null) ]]; then echo "Records that were not sent stay in $home/.kiosk."; else rm -rf --one-file-system "$home/.kiosk"; fi
 done < <(getent passwd)
 if [[ $browser == Firefox* ]]; then printf '\e[32mRemoved. The Firefox of this PC works as before.\e[0m\n'
 else printf '\e[32mRemoved. Now open %s, Extensions, and remove "Lab Control Managed Websites" there.\e[0m\n' "$browser"; fi
