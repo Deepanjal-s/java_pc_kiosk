@@ -3,8 +3,10 @@ package com.labcontrol.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.io.Reader;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -15,7 +17,10 @@ import java.nio.file.StandardCopyOption;
 import java.nio.channels.FileChannel;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
 import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -23,8 +28,11 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public final class SupabaseService {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
@@ -48,6 +56,7 @@ public final class SupabaseService {
     }
     private record Event(String kind, Map<String, Object> fields) {}
     private record StudentSession(String classCode, String studentId) {}
+    private record ServerTime(long millis, long nanos) {}
 
     private final Configuration configuration;
     private final Thread writer;
@@ -59,6 +68,7 @@ public final class SupabaseService {
     private long tokenExpiresAt;
     private volatile long lastSignal = System.nanoTime() - TimeUnit.SECONDS.toNanos(SEEN_SECONDS);
     private final Semaphore sendNow = new Semaphore(0);
+    private volatile ServerTime serverTime;
 
     private SupabaseService(Configuration configuration) {
         this.configuration = configuration;
@@ -139,12 +149,7 @@ public final class SupabaseService {
     /** Calls a function that is open to the publishable key, for example the student sign-in. Sends no key of the PC. */
     public JsonNode publicCall(String operation, Map<String, ?> values) throws IOException, InterruptedException {
         if (configuration == null) throw new IOException("The kiosk settings are missing or wrong.");
-        HttpResponse<String> response;
-        try {
-            response = post("/rest/v1/rpc/" + operation, values, null, false);
-        } catch (IOException e) {
-            throw new IOException("No connection to the server. Check the internet and try again.");
-        }
+        HttpResponse<String> response = post("/rest/v1/rpc/" + operation, values, null, false);
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new IOException(response.statusCode() == 404 ? "This is not set up on the server yet. Tell your teacher."
                     : "The server answered with an error (HTTP " + response.statusCode() + ").");
@@ -310,13 +315,22 @@ public final class SupabaseService {
         }
         Map<String, Object> event = new HashMap<>(fields);
         event.put("id", UUID.randomUUID().toString());
-        event.put("timestamp", timestamp);
+        event.put("timestamp", onServerTime(timestamp));
         Event entry = new Event(kind, event);
         if (configuration.spool() != null) {
             savePending(entry);
         } else if (!pending.offer(entry)) {
             System.err.println("Supabase log queue full. Event dropped.");
         }
+    }
+
+    /** The server refuses records from outside the class. So a wrong clock of the PC is corrected with the server's time. */
+    private long onServerTime(long timestamp) {
+        ServerTime known = serverTime;
+        if (known == null) return timestamp;
+        long wrongBy = System.currentTimeMillis() - known.millis()
+                - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - known.nanos());
+        return Math.abs(wrongBy) < 3000 ? timestamp : timestamp - wrongBy;
     }
 
     private synchronized void savePending(Event event) {
@@ -341,7 +355,7 @@ public final class SupabaseService {
             } finally {
                 Files.deleteIfExists(temp);
             }
-        } catch (IOException e) {
+        } catch (IOException | UncheckedIOException e) {
             System.err.println("Could not save an event to the kiosk offline queue.");
         }
     }
@@ -391,7 +405,7 @@ public final class SupabaseService {
                 }
                 return paths.size() == MAX_BATCH;
             }
-        } catch (IOException e) {
+        } catch (IOException | UncheckedIOException e) {
             System.err.println("Could not read or acknowledge kiosk offline activity.");
         }
         return false;
@@ -524,7 +538,31 @@ public final class SupabaseService {
         }
         PcRegistration registered = pc;
         if (asPc && registered != null) request.header("x-kiosk-key", registered.key());
-        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = send(request.build());
+        response.headers().firstValue("date").ifPresent(date -> {
+            try {
+                serverTime = new ServerTime(ZonedDateTime.parse(date, DateTimeFormatter.RFC_1123_DATE_TIME)
+                        .toInstant().toEpochMilli(), System.nanoTime());
+            } catch (DateTimeException ignored) {
+                // The time of an earlier answer stays.
+            }
+        });
+        return response;
+    }
+
+    /** The time limit of a request covers only the headers of the answer. If the line drops after them, this one ends it. */
+    private HttpResponse<String> send(HttpRequest request) throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<String>> answer = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        try {
+            return answer.get(TIMEOUT.toSeconds() * 2, TimeUnit.SECONDS);
+        } catch (ExecutionException | TimeoutException e) {
+            // With a clock that is wrong by months no secure connection is possible.
+            throw new IOException(e.getCause() instanceof SSLException
+                    ? "No secure connection to the server. Check the date and time of this PC."
+                    : "No connection to the server. Check the internet and try again.", e);
+        } finally {
+            answer.cancel(true);
+        }
     }
 
     private static final class AuthenticationException extends IOException {

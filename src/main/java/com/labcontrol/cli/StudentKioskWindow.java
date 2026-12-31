@@ -17,6 +17,7 @@ public final class StudentKioskWindow {
     private final ManagedClass kiosk = new ManagedClass();
     private final JFrame window = new JFrame("Lab Control Student Kiosk");
     private final JLabel status = new JLabel("No active class");
+    private final Font usualFont = status.getFont();
     private final JRadioButton withPin = new JRadioButton("Class PIN", true);
     private final JRadioButton withPassword = new JRadioButton("My password");
     private final JRadioButton newPassword = new JRadioButton("Set my password");
@@ -77,7 +78,7 @@ public final class StudentKioskWindow {
             String current = currentStatus();
             if (!current.equals(lastStatus)) {
                 lastStatus = current;
-                status.setText(current);
+                setStatus(current);
                 join.setEnabled(current.equals("No active class"));
                 if (tray != null) tray.setToolTip("Lab Control - " + current);
             }
@@ -195,11 +196,11 @@ public final class StudentKioskWindow {
         String pin = new String(classPin.getPassword()), secret = new String(password.getPassword());
         boolean byPassword = withPassword.isSelected(), setPassword = newPassword.isSelected();
         if (setPassword && !secret.equals(new String(repeat.getPassword()))) {
-            status.setText("The two passwords are not the same.");
+            setStatus("The two passwords are not the same.");
             return;
         }
         join.setEnabled(false);
-        status.setText("Signing in...");
+        setStatus("Signing in...");
         Thread worker = new Thread(() -> {
             String result = null;
             try {
@@ -231,7 +232,7 @@ public final class StudentKioskWindow {
                     withPin.setSelected(true);
                     showFields();
                 }
-                status.setText(message == null ? currentStatus() : message);
+                setStatus(message == null ? currentStatus() : message);
                 join.setEnabled(!joined);
             });
         }, "StudentSignIn");
@@ -249,6 +250,18 @@ public final class StudentKioskWindow {
             throw new IllegalStateException(e);
         }
         return chosen[0] == null ? null : chosen[0].code();
+    }
+
+    private void setStatus(String text) {
+        status.setText(text);
+        status.setFont(readable(text, usualFont));
+    }
+
+    /** Windows shows boxes for Hindi or Telugu if Java's usual font has no such letters. Nirmala UI comes with Windows. */
+    static Font readable(String text, Font usual) {
+        if (usual == null || usual.canDisplayUpTo(text) < 0) return usual;
+        Font indian = new Font("Nirmala UI", usual.getStyle(), usual.getSize());
+        return indian.canDisplayUpTo(text) < 0 ? indian : usual;
     }
 
     private String currentStatus() {
