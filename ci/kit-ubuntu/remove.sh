@@ -1,0 +1,20 @@
+#!/bin/bash
+# Removes what setup.sh put on this Ubuntu PC. Run with sudo.
+export LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin; T=/opt/workshop-kiosk; E=/etc/workshop-kiosk; D=$E/LabControlStudentAgent
+[[ $EUID == 0 ]] || { echo 'STOP: Please type: sudo bash 9-REMOVE-UBUNTU.sh'; exit 1; }
+trap 'printf "\e[31mSTOP: Line $LINENO did not work. Take a photo of this window and call Deepanjal.\e[0m\n"; exit 1' ERR
+[[ ! -e $E && ! -e $T || -e $D/workshop-kit.txt ]] || { echo 'STOP: These kiosk files are not from this kit. They stay.'; exit 1; }
+# Records wait in the account of the student and are sent by the kiosk. After the removal nobody sends them.
+waiting=0; while IFS=: read -r _ _ id _ _ home _; do ((id >= 1000)) || continue; n=$(find "$home/.kiosk/pending" -name '*.json' 2>/dev/null | wc -l); waiting=$((waiting + n)); done < <(getent passwd)
+if ((waiting)); then
+    printf '\e[33m%s records of this PC are not sent yet. Connect the internet, sign in as the student and wait 2 minutes.\e[0m\n' "$waiting"
+    if [[ $1 != --no-questions ]]; then read -rp 'To remove the kiosk without sending them, type REMOVE: ' answer; [[ $answer == REMOVE ]] || { echo 'Nothing was removed.'; exit 1; }; fi
+fi
+browser=$(cat "$D/browser.txt" 2>/dev/null || echo 'the browser')
+# The watchdog first, or it would start the kiosk again.
+systemctl disable --now --quiet workshop-kiosk 2>/dev/null || true
+rm -f /etc/systemd/system/workshop-kiosk.service; systemctl daemon-reload
+for p in $(pgrep -x java); do if [[ $(readlink "/proc/$p/exe") == "$T"/* ]]; then kill -9 "$p"; fi; done
+rm -f /etc/opt/{edge,chrome}/policies/managed/workshop-kiosk.json /usr/share/applications/workshop-kiosk{,-code}.desktop
+rm -rf "$T" "$E"
+printf '\e[32mRemoved. Now open %s, Extensions, and remove "Lab Control Managed Websites" there.\e[0m\n' "$browser"
