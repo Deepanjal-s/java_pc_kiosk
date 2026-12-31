@@ -111,7 +111,7 @@ row ".kind == \"usage\" and .process_name == \"$exe\" and .timestamp >= $from an
 touch $school/class-over; within 200 says 'No active class'; check $? 'the end of the class reaches the PC' "$(shown)"
 
 echo '--- tricks'
-as pkill -STOP java; sleep 1; paused() { grep -q '^State:.*T' /proc/$(kiosks | head -1)/status; }; paused; was=$?; awake() { ! paused; }; [ $was = 0 ] && within 30 awake; check $? 'a paused kiosk goes on by itself' "paused before: $was"
+paused() { grep -q '^State:.*T' /proc/$(kiosks | head -1)/status; }; for i in 1 2 3; do as pkill -STOP java; paused; was=$?; [ $was = 0 ] && break; sleep 2; done; awake() { ! paused; }; [ $was = 0 ] && within 30 awake; check $? 'a paused kiosk goes on by itself' "paused before: $was"
 as systemctl --user set-environment DISPLAY=:99; as pkill -9 java; sleep 1; within 60 kiosk_on && sleep 8 && kiosk_on && says 'TITLE .*PC 4'; check $? 'with a false screen in their services the kiosk still comes back' "$(journalctl --no-pager -q -n 5 -u workshop-kiosk)"
 as systemctl --user set-environment DISPLAY=:5
 printf '#!/bin/bash\n/usr/bin/loginctl "$@" | sed s/^State=active/State=online/\n' > /usr/local/bin/loginctl; chmod 755 /usr/local/bin/loginctl; within 30 kiosk_off; check $? 'when somebody else uses the PC, the kiosk of the first student ends'
