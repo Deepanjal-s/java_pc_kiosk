@@ -50,6 +50,9 @@ public final class ManagedClass implements AutoCloseable {
     private volatile Rules rules;
     /** Closed as long as the kiosk runs, also without a class. The list is a file on this PC. */
     private final Set<String> alwaysBlocked = AlwaysBlocked.read(AlwaysBlocked.defaultFile(), managed(AppControl.isWindows()));
+    /** The browser of a PC without Edge. A class that closes it would leave no browser there. */
+    private final Set<String> neverBlocked = AlwaysBlocked.read(
+            AlwaysBlocked.defaultFile().resolveSibling("never-blocked.txt"), managed(AppControl.isWindows()));
     private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Kolkata");
     private record Focus(Student student, String process, long startedAt, long lastSample) {}
     private Focus focus;
@@ -185,6 +188,7 @@ public final class ManagedClass implements AutoCloseable {
                 } else {
                     return;
                 }
+                blocked.removeAll(neverBlocked);
                 blocked.addAll(alwaysBlocked);
                 status = AppControl.status(status, !blocked.isEmpty(), AppControl.isSupported());
                 long lease = Math.max(0, Math.min(300, response.path("lease_seconds").asLong()));

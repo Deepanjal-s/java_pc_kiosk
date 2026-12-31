@@ -217,6 +217,8 @@ apps that `--student` closes from its start on, also before a student signs in: 
 `chrome.exe`. It also knows browsers that the teacher's rules don't, such as `vivaldi.exe` and `iexplore.exe`.
 Never put `msedge.exe` there. Only administrators should be able to change the file. During a class the teacher's rules are added.
 Without a class nothing is logged and nothing is sent. Without the file nothing is blocked before a class.
+`never-blocked.txt` next to it names the browser of a PC without Edge, for example `chrome.exe`. A class rule does
+not close it on this PC.
 
 ### Calls and rows
 

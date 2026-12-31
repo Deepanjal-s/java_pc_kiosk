@@ -52,10 +52,10 @@ final class AlwaysBlocked {
                 String name = line.replace("\uFEFF", "").strip().toLowerCase(Locale.ROOT);
                 if (name.isEmpty() || name.startsWith("#")) continue;
                 if (managed.contains(name) || OTHER_BROWSERS.contains(name)) names.add(name);
-                else System.err.println("always-blocked.txt: this app is not known: " + name);
+                else System.err.println(file.getFileName() + ": this app is not known: " + name);
             }
         } catch (IOException e) {
-            System.err.println("Could not read always-blocked.txt.");
+            System.err.println("Could not read " + file.getFileName() + ".");
         }
         return Set.copyOf(names);
     }
