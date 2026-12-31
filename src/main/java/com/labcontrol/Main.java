@@ -2,6 +2,7 @@ package com.labcontrol;
 
 import com.labcontrol.cli.CommandLineApp;
 import com.labcontrol.engine.ProcessMonitor;
+import com.labcontrol.cli.OneWindow;
 import com.labcontrol.cli.StudentKioskWindow;
 import com.labcontrol.model.Policy;
 import com.labcontrol.service.PolicyManager;
@@ -25,7 +26,12 @@ public class Main {
 
     public static void main(String[] args) {
         if (args.length > 0 && args[0].equalsIgnoreCase("--student")) {
-            javax.swing.SwingUtilities.invokeLater(() -> new StudentKioskWindow().show());
+            OneWindow only = OneWindow.open(OneWindow.folder());
+            if (only == null) {
+                System.out.println("The student kiosk is already running. Its window comes back.");
+                return;
+            }
+            javax.swing.SwingUtilities.invokeLater(() -> new StudentKioskWindow(only).show());
             return;
         }
         if (args.length > 0 && args[0].equalsIgnoreCase("--register")) {

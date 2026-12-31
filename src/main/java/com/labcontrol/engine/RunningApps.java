@@ -46,9 +46,13 @@ final class RunningApps {
         return closed;
     }
 
-    /** Linux runs many small helpers, so only known apps are written down there. */
-    static boolean isLogged(String name) {
-        return AppControl.isWindows() ? name.endsWith(".exe") && !UsageMonitor.isIgnoredProcess(name)
-                : ManagedClass.managed(false).contains(name);
+    /**
+     * On Windows, programs that run only as Windows services are not written down. Linux runs many
+     * small helpers, so only known apps are written down there.
+     */
+    static boolean isLogged(String name, List<ProcessHandle> processes) {
+        if (!AppControl.isWindows()) return ManagedClass.managed(false).contains(name);
+        return name.endsWith(".exe") && !UsageMonitor.isIgnoredProcess(name)
+                && !processes.stream().allMatch(WindowsSession::isService);
     }
 }

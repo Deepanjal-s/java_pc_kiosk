@@ -157,15 +157,11 @@ public final class ManagedClass implements AutoCloseable {
     static String applyRules(JsonNode response, boolean windows, Set<String> blocked) {
         String status = "APPLIED";
         boolean allowlist = response.path("mode").asText().equals("ALLOWLIST");
-        if (allowlist) {
-            blocked.addAll(managed(windows));
-            blocked.remove("code.exe");
-        }
+        if (allowlist) blocked.addAll(managed(windows));
         for (JsonNode process : response.path("blocked")) {
             String name = process.asText();
             if (!MANAGED.contains(name) && !LINUX_ONLY.contains(name)) status = "FAILED";
             else if (allowlist) blocked.remove(name);
-            else if ("code.exe".equals(name)) status = "FAILED";
             else if (managed(windows).contains(name)) blocked.add(name);
         }
         return status;

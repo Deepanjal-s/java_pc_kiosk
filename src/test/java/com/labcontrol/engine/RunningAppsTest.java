@@ -27,16 +27,31 @@ public class RunningAppsTest extends TestCase {
         assertFalse(ProcessMonitor.isBlocked(policy, "gedit-helper", false));
     }
 
+    public void testWindowsBlocksOnlyTheListedNames() {
+        Policy policy = new Policy();
+        policy.blockedApps = List.of("Notepad++.exe", "firefox", " calc.exe ", "");
+        assertTrue(ProcessMonitor.isBlocked(policy, "notepad++.exe", true));
+        assertTrue(ProcessMonitor.isBlocked(policy, "firefox.exe", true));
+        assertTrue(ProcessMonitor.isBlocked(policy, "calc.exe", true));
+        assertFalse(ProcessMonitor.isBlocked(policy, "notepad.exe", true));
+        assertFalse(ProcessMonitor.isBlocked(policy, "msedge.exe", true));
+    }
+
+    public void testAPersonsProgramIsNotAWindowsService() {
+        if (!AppControl.isWindows()) return;
+        assertFalse(WindowsSession.isService(ProcessHandle.current()));
+    }
+
     /** Starts a copy of a harmless system program under its own name, then finds and closes only that. */
     public void testFindsAndClosesARealProgram() throws Exception {
         boolean windows = AppControl.isWindows();
         Path folder = Files.createTempDirectory("kiosk-app");
         Path program = folder.resolve(windows ? "kiosktestapp.exe" : "kiosktestapp");
-        Path original = windows ? Path.of(System.getenv("SystemRoot"), "System32", "PING.EXE") : Path.of("/bin/sleep").toRealPath();
+        Path original = windows ? Path.of(System.getenv("SystemRoot"), "System32", "PING.EXE") : Path.of("/bin/bash").toRealPath();
         Files.copy(original, program);
         program.toFile().setExecutable(true);
         Process process = (windows ? new ProcessBuilder(program.toString(), "-n", "30", "127.0.0.1")
-                : new ProcessBuilder(program.toString(), "30")).redirectErrorStream(true)
+                : new ProcessBuilder(program.toString(), "-c", "read line")).redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
         try {
             List<ProcessHandle> found = RunningApps.list().get(program.getFileName().toString());
