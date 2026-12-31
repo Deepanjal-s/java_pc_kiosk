@@ -6,6 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd); app=/opt/workshop-kiosk; school=/srv/school
 mkdir -p $school/launch "$kit"; cp -r "$1/." "$kit"; cp "$here/ubuntu/screen.sh" $school; echo '127.0.0.1 vlgrrsmjezjnoimmwash.supabase.co' >> /etc/hosts
 check() { local word=PASS; [ "$1" = 0 ] || { word=FAIL; failed=$((failed + 1)); }; echo "$word | $2 | $(tr -s '\n ' '  ' <<< "$3" | cut -c 1-500)"; }
 within() { local end=$((SECONDS + $1)); shift; until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.5; done; }
+sed -i '/^XDG_CONFIG_HOME/d' /etc/environment   # GitHub's machines point every account to the folder of another one
 useradd -m -s /bin/bash student; uid=$(id -u student); chown student $school/launch
 as() { (cd /home/student && exec runuser -u student -- env -i HOME=/home/student USER=student LOGNAME=student PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus DISPLAY=:5 XAUTHORITY=/run/user/$uid/screen-key "$@"); }
 
@@ -24,7 +25,7 @@ Brave Flatpak|^/app/brave/|flatpak run com.brave.Browser --no-first-run about:bl
 Chromium Flatpak|^/app/chromium/|flatpak run org.chromium.Chromium --no-first-run about:blank
 Chrome copied to the home folder|^/home/student/my-chrome/|/home/student/my-chrome/chrome --no-sandbox --no-first-run about:blank
 the Chrome of this PC|^/opt/google/chrome/|/usr/bin/google-chrome --no-first-run about:blank"
-paths() { for p in $(pgrep -u student); do readlink /proc/$p/exe; done 2> /dev/null | sort -u | grep -E "$1" | grep -v crashpad; }; gone() { [ -z "$(paths "$1")" ]; }; there() { ! gone "$1"; }
+paths() { find /proc -maxdepth 2 -path '/proc/[0-9]*/exe' -user student -printf '%l\n' 2> /dev/null | sort -u | grep -E "$1" | grep -v -e crashpad -e crashhelper; }; gone() { [ -z "$(paths "$1")" ]; }; there() { ! gone "$1"; }
 end() { for p in $(pgrep -u student); do readlink /proc/$p/exe 2> /dev/null | grep -qE "$1" && kill -9 "$p"; done 2> /dev/null; sleep 1; }
 run() { echo "$1" > $school/launch/new; chown student $school/launch/new; mv $school/launch/new $school/launch/x.go; }; said() { grep -v '^$' $school/launch/out | tail -n 6; }
 
@@ -39,6 +40,7 @@ mkdir -p "$kit/settings"; printf 'SUPABASE_URL=https://vlgrrsmjezjnoimmwash.supa
 bash "$kit/1-SET-UP-UBUNTU.sh" --no-questions --number 5 --browser chrome > $school/out 2>&1; check $? 'setup with Chrome' "$(tail -n 6 $school/out)"
 kiosk_on() { paths "^$app/runtime/bin/java" | grep -q .; }; within 60 kiosk_on; check $? 'the kiosk runs, nobody has joined a class'
 echo '--- with the kiosk they are closed'
-while IFS='|' read -r what path how; do run "$how" < /dev/null; seen=no; for i in $(seq 40); do there "$path" && { seen=yes; break; }; sleep 0.25; done; sleep 12
-    if [ "$what" = 'the Chrome of this PC' ]; then there "$path"; check $? "with the kiosk: $what stays open" "$(said)"; else gone "$path"; check $? "with the kiosk: $what is closed" "seen starting: $seen, left: $(paths "$path")"; fi; end "$path"; done <<< "$list"
+while IFS='|' read -r what path how; do run "$how" < /dev/null; seen=no; for i in $(seq 400); do there "$path" && { seen=yes; break; }; sleep 0.05; done; sleep 12
+    if [ "$what" = 'the Chrome of this PC' ]; then there "$path"; check $? "with the kiosk: $what stays open" "$(said)"; else [ $seen = yes ] && gone "$path"; check $? "with the kiosk: $what starts and is closed" "seen starting: $seen, left: $(paths "$path")"; fi; end "$path"; done <<< "$list"
+[ $failed = 0 ] || journalctl --no-pager -q _UID=$uid -n 40
 echo "$failed failed"; exit $failed

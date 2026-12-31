@@ -7,6 +7,7 @@ server=Xvfb; [ -x /srv/school/Xorg ] && server=/srv/school/Xorg   # the same pro
 trap 'kill $screen' EXIT; trap exit TERM   # signing out closes the screen
 until xdpyinfo > /dev/null 2>&1; do kill -0 $screen || exit 1; sleep 0.2; done
 if command -v openbox > /dev/null; then openbox & fi   # tells which window is in front, like a desktop
+xhost +si:localuser:"$USER" > /dev/null 2>&1   # like GNOME; snaps cannot read the key
 # A real desktop tells the account's user manager about its screen in the same way.
 systemctl --user import-environment DISPLAY XAUTHORITY XDG_SESSION_TYPE
 # Starts what the test asks for from inside the desktop, like a click on an icon.
