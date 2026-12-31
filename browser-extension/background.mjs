@@ -3,8 +3,18 @@ import {browserRules, domainOf, isBlocked} from './policy.mjs';
 
 const base = 'http://127.0.0.1:48731/kiosk/';
 let refresh;
+
+// The setup of a PC can give the token by a policy of the browser. Otherwise it is the one saved on the options page.
+async function token() {
+  try {
+    const {pairingToken} = await chrome.storage.managed.get('pairingToken');
+    if (pairingToken) return pairingToken;
+  } catch { /* no policy for this extension */ }
+  return (await chrome.storage.local.get('pairingToken')).pairingToken;
+}
+
 async function bridge(path, body) {
-  const {pairingToken} = await chrome.storage.local.get('pairingToken');
+  const pairingToken = await token();
   if (!pairingToken) throw new Error('Browser is not paired');
   return fetch(base + path, {
     method: body ? 'POST' : 'GET',

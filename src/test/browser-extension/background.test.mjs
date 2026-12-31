@@ -10,12 +10,14 @@ const area = (values) => ({
 });
 const local = {pairingToken: 'T'.repeat(40)};
 const session = {};
+let managed; // what a policy of the browser gives, undefined without one
 let kiosk;
 let tabs;
 let rules;
 
 globalThis.chrome = {
-  storage: {local: area(local), session: area(session), onChanged: event('stored')},
+  storage: {local: area(local), session: area(session), onChanged: event('stored'),
+    managed: {get: async () => { if (!managed) throw new Error('Managed storage manifest not found'); return managed; }}},
   alarms: {get: async () => ({}), create: async () => {}, clear: async () => {}, onAlarm: event('alarm')},
   declarativeNetRequest: {
     getSessionRules: async () => rules,
@@ -33,7 +35,7 @@ globalThis.chrome = {
 };
 globalThis.fetch = async (address, {headers, body}) => {
   if (!kiosk.on) throw new TypeError('Failed to fetch');
-  assert.equal(headers.Authorization, 'Bearer ' + local.pairingToken);
+  assert.equal(headers.Authorization, 'Bearer ' + (managed?.pairingToken ?? local.pairingToken));
   if (address.endsWith('/policy')) return {ok: true, json: async () => kiosk.policy};
   kiosk.events.push(JSON.parse(body));
   return {ok: true};
@@ -48,6 +50,7 @@ async function open(url, title = 'A page') {
 const pages = (action) => kiosk.events.filter((sent) => sent.action === action).map((sent) => sent.url);
 
 beforeEach(() => {
+  managed = undefined;
   delete session.policy;
   tabs = {};
   rules = [];
@@ -126,4 +129,12 @@ test('without a class nothing is sent and nothing is blocked', async () => {
   assert.deepEqual(kiosk.events, []);
   assert.equal(rules.length, 0);
   assert.equal(tabs[1].url, 'https://blocked.example/after');
+});
+
+test('a token given by a policy of the browser is used, an empty policy changes nothing', async () => {
+  managed = {pairingToken: 'P'.repeat(40)};
+  await open('https://example.org/policy');
+  managed = {};
+  await open('https://example.org/saved');
+  assert.deepEqual(pages('OPENED'), ['https://example.org/policy', 'https://example.org/saved']);
 });
