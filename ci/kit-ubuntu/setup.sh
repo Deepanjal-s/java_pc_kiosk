@@ -96,7 +96,7 @@ put_firefox() {
     done
     # Newer Ubuntu lets only known programs build their own safety box.
     if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
-        printf 'abi <abi/4.0>,\nprofile workshop-kiosk-firefox %s/firefox/firefox flags=(unconfined) {\n  userns,\n}\n' "$T" > /etc/apparmor.d/workshop-kiosk-firefox
+        printf 'abi <abi/4.0>,\nprofile workshop-kiosk-firefox %s/firefox/firefox{,-bin} flags=(unconfined) {\n  userns,\n}\n' "$T" > /etc/apparmor.d/workshop-kiosk-firefox
         apparmor_parser -r /etc/apparmor.d/workshop-kiosk-firefox || rm -f /etc/apparmor.d/workshop-kiosk-firefox
     fi
 }
