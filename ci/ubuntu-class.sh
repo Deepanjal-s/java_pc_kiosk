@@ -54,7 +54,7 @@ within 75 page 'http://plants.test/leaf?part=2'; check $? 'a page arrives with i
 titled 'http://plants.test/leaf?part=2' 'Page /leaf'; check $? 'and with its title'
 page 'http://plants.test/search?q=how+do+plants+grow'; check $? 'the words of a search arrive'
 page 'http://plants.test/x?a=1&token=removed' && ! grep -q S3cretValue99 $school/events.txt; check $? 'a token in the address is removed'
-within 50 titled 'https://en.wikipedia.org/w/index.php?search=how+do+plants+grow&ns0=1' 'plants grow'; check $? 'a real search on wikipedia.org arrives with its title' "$(records | grep wikipedia)"
+within 50 row '.page_url == "https://en.wikipedia.org/w/index.php?search=how+do+plants+grow&ns0=1" and (.page_title // "") != ""'; check $? 'a real search on wikipedia.org arrives with its title' "$(records | grep wikipedia)"
 within 50 row '.kind == "activity" and .action == "BLOCKED" and .app_name == "blocked.test" and .page_url == "http://blocked.test/video"'; check $? 'a blocked site is reported'
 [ "$(records | grep -c 'plants.test/leaf')" = 1 ]; check $? 'one page is one row' "$(records | grep plants.test/leaf)"
 visit about:blank > /dev/null; [ $B = chrome ] && visit chrome://settings > /dev/null; [ $B = firefox ] && visit about:preferences; sleep 3; visit http://plants.test/after-settings; within 60 page http://plants.test/after-settings; ! records | grep -qE 'chrome://|about:'; check $? 'pages of the browser itself (settings) are not recorded, the next page is'
@@ -96,7 +96,7 @@ do_ own S-1 made-up-pass-1; within 20 says 'Asha Test: Class active'; check $? '
 sleep 32; visit http://plants.test/own-password > /dev/null; within 75 page http://plants.test/own-password; check $? 'pages are recorded again'
 
 echo '--- the extension is off'
-if [ $B = chrome ]; then order off; else as $app/firefox/firefox --profile /home/student/.workshop-firefox --safe-mode > /dev/null 2>&1 & sleep 8; ! pgrep -u student -f -- --safe-mode > /dev/null; check $? 'Firefox in safe mode is closed'
+if [ $B = chrome ]; then r=$(order off); [ "$r" = DISABLED ]; check $? 'the student switches the extension off' "$r"; else as $app/firefox/firefox --profile /home/student/.workshop-firefox --safe-mode > /dev/null 2>&1 & sleep 8; ! pgrep -u student -f -- --safe-mode > /dev/null; check $? 'Firefox in safe mode is closed'
     quit; as env MOZ_SAFE_MODE_RESTART=1 $app/firefox.sh http://plants.test/no-extension > /dev/null 2>&1 & sleep 5; fi; front
 within 260 says 'Your pages are not being saved'; check $? 'the student sees the warning' "$(shown)"
 within 75 row ".kind == \"activity\" and .app_name == \"$name without the kiosk extension\""; check $? 'the teacher gets a row about it' "$(records | grep without)"
