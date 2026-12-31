@@ -34,6 +34,9 @@ public class AlwaysBlockedTest extends TestCase {
         assertEquals("brave.exe", AlwaysBlocked.onLinux("/snap/brave/500/opt/brave.com/brave/brave"));
         assertEquals("brave.exe", AlwaysBlocked.onLinux("/app/brave/brave"));
         assertEquals("opera.exe", AlwaysBlocked.onLinux("/snap/opera/400/usr/lib/x86_64-linux-gnu/opera/opera"));
+        assertEquals("opera.exe", AlwaysBlocked.onLinux("/usr/lib/x86_64-linux-gnu/opera-beta/opera-beta"));
+        assertEquals("librewolf.exe", AlwaysBlocked.onLinux("/usr/lib/librewolf/librewolf-bin"));
+        assertEquals("gnome-shell", AlwaysBlocked.onLinux("/usr/bin/gnome-shell"));
         assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/app/lib/firefox/firefox"));
         assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/home/a/tor-browser/Browser/firefox.real"));
         assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/snap/firefox/8969/usr/lib/firefox/firefox"));

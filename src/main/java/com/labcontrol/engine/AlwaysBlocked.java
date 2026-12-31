@@ -37,7 +37,8 @@ final class AlwaysBlocked {
         if (name.equals("chrome.exe") && !path.startsWith("/opt/google/chrome/")
                 || name.equals("msedge.exe") && !path.startsWith("/opt/microsoft/msedge/")) return "chromium.exe";
         if (name.startsWith("vivaldi")) return "vivaldi.exe";
-        return OTHER_BROWSERS.contains(name + ".exe") ? name + ".exe" : name;
+        String plain = name.replaceFirst("-(bin|beta|dev|developer|nightly|unstable|snapshot)$", "") + ".exe";
+        return OTHER_BROWSERS.contains(plain) || ManagedClass.MANAGED.contains(plain) ? plain : name;
     }
 
     /** On Windows only administrators can change this folder. */
