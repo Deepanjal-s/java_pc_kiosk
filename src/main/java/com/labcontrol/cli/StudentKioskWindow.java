@@ -85,6 +85,7 @@ public final class StudentKioskWindow {
         fitWindow();
         window.setLocationRelativeTo(null);
         window.setVisible(true);
+        bringBack();
     }
 
     private final SupabaseService service = SupabaseService.shared();

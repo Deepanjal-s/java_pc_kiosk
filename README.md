@@ -210,6 +210,13 @@ stops a running kiosk, replaces the program and keeps `policy.json`.
 .\scripts\install-windows-service.ps1
 ```
 
+### Apps that are always blocked
+
+`%ProgramData%\LabControlStudentAgent\always-blocked.txt` (Linux: `~/.kiosk/always-blocked.txt`) lists
+apps that `--student` closes from its start on, also before a student signs in: one name per line, for example
+`chrome.exe`. Only administrators should be able to change the file. During a class the teacher's rules are added.
+Without a class nothing is logged and nothing is sent. Without the file nothing is blocked before a class.
+
 ### Verification
 
 1. Run `mvn test` for the monitor helpers and local HTTP retry and payload test.
