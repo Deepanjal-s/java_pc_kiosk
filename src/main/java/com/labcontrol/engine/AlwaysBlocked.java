@@ -25,13 +25,17 @@ final class AlwaysBlocked {
 
     private AlwaysBlocked() {}
 
-    /** The name on the list for a program on Linux. Chromium's own file is called chrome there. */
+    /**
+     * The name on the list for a program on Linux. Only the installed Chrome and Edge get the rules of the setup.
+     * Chromium, a beta, a Flatpak and a copy in a home folder are called chrome too, but count as other browsers.
+     */
     static String onLinux(String path, String... arguments) {
         String name = RunningApps.name(path, false);
         // In safe mode Firefox leaves its extensions out.
-        if (name.equals("firefox.exe") && (!path.startsWith(OWN_FIREFOX)
+        if (name.startsWith("firefox") && (!path.startsWith(OWN_FIREFOX)
                 || Arrays.stream(arguments).anyMatch(argument -> argument.matches("--?safe-mode")))) return "other-firefox.exe";
-        if (name.equals("chrome.exe") && path.toLowerCase(Locale.ROOT).contains("/chromium")) return "chromium.exe";
+        if (name.equals("chrome.exe") && !path.startsWith("/opt/google/chrome/")
+                || name.equals("msedge.exe") && !path.startsWith("/opt/microsoft/msedge/")) return "chromium.exe";
         if (name.startsWith("vivaldi")) return "vivaldi.exe";
         return OTHER_BROWSERS.contains(name + ".exe") ? name + ".exe" : name;
     }

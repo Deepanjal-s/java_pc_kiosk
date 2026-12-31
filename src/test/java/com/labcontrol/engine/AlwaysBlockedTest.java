@@ -25,7 +25,17 @@ public class AlwaysBlockedTest extends TestCase {
     public void testLinuxNames() {
         assertEquals("chromium.exe", AlwaysBlocked.onLinux("/snap/chromium/3000/usr/lib/chromium-browser/chrome"));
         assertEquals("chrome.exe", AlwaysBlocked.onLinux("/opt/google/chrome/chrome"));
+        assertEquals("chrome.exe", AlwaysBlocked.onLinux("/opt/google/chrome/chrome (deleted)"));
         assertEquals("msedge.exe", AlwaysBlocked.onLinux("/opt/microsoft/msedge/msedge"));
+        for (String other : new String[] {"/opt/google/chrome-beta/chrome", "/app/extra/chrome", "/home/a/chrome/chrome",
+                "/app/chromium/chromium", "/app/extra/msedge", "/opt/microsoft/msedge-dev/msedge"}) {
+            assertEquals(other, "chromium.exe", AlwaysBlocked.onLinux(other));
+        }
+        assertEquals("brave.exe", AlwaysBlocked.onLinux("/snap/brave/500/opt/brave.com/brave/brave"));
+        assertEquals("brave.exe", AlwaysBlocked.onLinux("/app/brave/brave"));
+        assertEquals("opera.exe", AlwaysBlocked.onLinux("/snap/opera/400/usr/lib/x86_64-linux-gnu/opera/opera"));
+        assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/app/lib/firefox/firefox"));
+        assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/home/a/tor-browser/Browser/firefox.real"));
         assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/snap/firefox/8969/usr/lib/firefox/firefox"));
         assertEquals("other-firefox.exe", AlwaysBlocked.onLinux("/home/a/firefox/firefox"));
         assertEquals("firefox.exe", AlwaysBlocked.onLinux("/opt/workshop-kiosk/firefox/firefox", "https://example.org/"));
