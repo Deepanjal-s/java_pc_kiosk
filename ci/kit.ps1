@@ -6,7 +6,7 @@ $ProgressPreference = 'SilentlyContinue'; Add-Content "$env:WINDIR\System32\driv
 $kit = 'E:\'; if (-not (Test-Path $kit)) { $kit = 'C:\' }; $kit += 'USB stick\kit'; New-Item -ItemType Directory -Force "$kit\program", "$kit\settings", "$kit\scripts" | Out-Null
 Expand-Archive (Resolve-Path $zip) 'C:\unz'; Copy-Item "C:\unz\$exe" "$kit\program" -Recurse; Copy-Item $extension "$kit\edge-extension" -Recurse; Copy-Item "$PSScriptRoot\kit\*.ps1" "$kit\scripts"
 Get-ChildItem "$kit\program", "$kit\edge-extension" -Recurse -File | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName).Hash.ToLower())  $($_.FullName.Substring($kit.Length + 1))" } | Set-Content "$kit\scripts\checksums.txt"
-function Setup($number) { $n = if ($number) { "-Number", $number } else { @() }; $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\setup.ps1" -NoQuestions @n 2>&1 | Out-String; [pscustomobject]@{ code = $LASTEXITCODE; text = $o } }
+function Setup($number, $hide) { $n = @(if ($number) { "-Number", $number }); if ($hide) { $n += '-Hide', $hide }; $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\setup.ps1" -NoQuestions @n 2>&1 | Out-String; [pscustomobject]@{ code = $LASTEXITCODE; text = $o } }
 function Settings($url, $key, $more = '') { "# one file for all PCs`nSUPABASE_URL=$url`nSUPABASE_PUBLISHABLE_KEY=$key`n$more" | Set-Content "$kit\settings\school.properties" }
 function Pcs { , @(Get-Content "$dir\pcs.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'another computer' }) }
 $dev = 'https://vlgrrsmjezjnoimmwash.supabase.co'; $madeup = 'sb_publishable_madeup'
@@ -133,5 +133,32 @@ Start-Sleep 70; Check (-not (Get-ScheduledTask -TaskName WorkshopKioskWatch -Err
 $b = Browser $chrome 'c4'; Start-Sleep 8; Check (-not $b.HasExited) 'after the removal, Chrome stays open'; Stop-Process -Id $b.Id -Force -ErrorAction SilentlyContinue
 $r = Setup '2'; Check ($r.code -eq 0 -and (Pcs).Count -eq 1 -and (Pcs)[0].Split(' ')[1] -eq $first[0].Split(' ')[1] -and (Pcs)[0].Split(' ')[2] -ne $first[0].Split(' ')[2]) 'removed and installed again: the same PC 2, with a new key'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" -NoQuestions 2>&1 | Out-Null
+# A PC without Edge uses Chrome. This machine has both, so -Hide stands for a browser that is not there.
+$chromePolicies = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; if (-not (Test-Path $chromePolicies)) { New-Item $chromePolicies -Force | Out-Null }; Set-ItemProperty $chromePolicies IncognitoModeAvailability 0 -Type DWord
+function Chromes { $p = Get-ItemProperty $chromePolicies; "$($p.IncognitoModeAvailability)/$($p.BrowserGuestModeEnabled)/$($p.BrowserAddPersonEnabled)" }
+function Noted { "$(Get-Content "$data\browser.txt" -ErrorAction SilentlyContinue) $((Get-ChildItem $data -Filter *-policies.txt -ErrorAction SilentlyContinue).Name)" }
+function Blocked { , @(Get-Content "$data\always-blocked.txt" -ErrorAction SilentlyContinue) }
+function StartKiosk { if (-not (Get-Process $exe -ErrorAction SilentlyContinue)) { Start-Process $shell.CreateShortcut("$desk\Workshop kiosk.lnk").TargetPath }; Start-Sleep 8 }
+function Firefoxes { @(Get-CimInstance Win32_Process -Filter "Name='firefox.exe'") }
+function Firefox { Start-Process "$env:ProgramFiles\Mozilla Firefox\firefox.exe" -ArgumentList '-headless -no-remote -profile C:\share\f1 about:blank' -WorkingDirectory $share }
+$chromeBefore = Chromes; New-Item -ItemType Directory "$share\f1" | Out-Null
+$r = Setup '2' 'Edge,Chrome'; Check ($r.code -eq 1 -and $r.text -match 'Install Microsoft Edge or Google Chrome' -and -not (Test-Path C:\WorkshopKiosk) -and -not (Test-Path $data)) 'without Edge and Chrome the setup stops before anything is copied' $r.text.Trim()
+$own = "$env:LOCALAPPDATA\Google\Chrome\Application"; New-Item -ItemType Directory -Force $own | Out-Null; Set-Content "$own\chrome.exe" 'made up'
+$r = Setup '2' 'Edge,Chrome'; Check ($r.code -eq 1 -and $r.text -match 'for one account only') 'a Chrome of only one account does not count' $r.text.Trim(); Remove-Item $own -Recurse -Force
+Firefox; Start-Sleep 8; Check ((Firefoxes).Count -gt 0) 'without the kiosk, Firefox stays open'; Get-Process firefox -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Until 10 { (Firefoxes).Count -eq 0 } | Out-Null
+$r = Setup '2' 'Edge'; $list = Blocked
+Check ($r.code -eq 0 -and $r.text -match 'so it uses Google Chrome' -and $r.text -match 'closes Edge, Firefox' -and $r.text -match 'guide \(Chrome\)' -and (Noted) -eq 'Chrome Chrome-policies.txt') 'without Edge, the setup uses Chrome and says so' $(if ($r.code) { $r.text } else { Noted })
+Check ($list.Count -eq 14 -and $list -contains 'msedge.exe' -and $list -contains 'firefox.exe' -and $list -notcontains 'chrome.exe') 'the list names Edge and Firefox, not Chrome' "$list"
+Check ((Chromes) -eq '1/0/0' -and $chromeBefore -eq '0//' -and (Edges) -eq $edgeBefore) 'Chrome opens no Incognito, guest or new profile windows' "$chromeBefore then $(Chromes)"
+StartKiosk; $c = Browser $chrome 'c6'; $b = Browser $edge 'e2'; Check (Until 20 { $b.HasExited }) 'without Edge in use, the kiosk closes Edge'
+Firefox; Check (Until 20 { (Firefoxes).Count -eq 0 }) 'the kiosk closes Firefox'
+Start-Sleep 5; Check (-not $c.HasExited -and (Firefoxes).Count -eq 0 -and (Get-Process $exe -ErrorAction SilentlyContinue)) 'Chrome stays open while the kiosk runs'; Stop-Process -Id $c.Id -Force -ErrorAction SilentlyContinue
+# Edge was installed in between, then taken away again.
+$r = Setup '2'; $list = Blocked; Check ($r.code -eq 0 -and $r.text -match 'This PC used Chrome until now' -and $r.text -match 'guide \(Edge\)' -and (Noted) -eq 'Edge Edge-policies.txt' -and $list -contains 'chrome.exe' -and $list -notcontains 'msedge.exe') 'with Edge there again, the next setup switches to Edge' $(if ($r.code) { $r.text } else { Noted })
+Check ((Chromes) -eq $chromeBefore -and (Edges) -eq '1/0/0') 'Chrome has its old settings again, Edge has the new ones' "$(Chromes) and $(Edges)"
+StartKiosk; $c = Browser $edge 'e3'; $b = Browser $chrome 'c7'; Check (Until 20 { $b.HasExited }) 'after the switch, Chrome closes'; Start-Sleep 5; Check (-not $c.HasExited) 'after the switch, Edge stays open'; Stop-Process -Id $c.Id -Force -ErrorAction SilentlyContinue
+$r = Setup '2' 'Edge'; Check ($r.code -eq 0 -and $r.text -match 'This PC used Edge until now' -and (Noted) -eq 'Chrome Chrome-policies.txt' -and (Chromes) -eq '1/0/0' -and (Edges) -eq $edgeBefore) 'and back to Chrome' $(if ($r.code) { $r.text } else { "$(Noted) $(Chromes) $(Edges)" })
+$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" -NoQuestions 2>&1 | Out-String; Check ($LASTEXITCODE -eq 0 -and $o -match 'Now open Chrome, Extensions' -and -not (Test-Path $data)) 'the removal names Chrome' $o.Trim()
+Check ((Chromes) -eq $chromeBefore -and (Edges) -eq $edgeBefore) 'after the removal both browsers have their old settings' "$(Chromes) and $(Edges)"
 New-Item -ItemType Directory $data | Out-Null; 'x' | Set-Content "$data\supabase.local.properties"; $r = Setup '2'; Check ($r.code -eq 1 -and $r.text -match 'not from this kit') 'settings of another kiosk are not overwritten'
 exit $script:failed

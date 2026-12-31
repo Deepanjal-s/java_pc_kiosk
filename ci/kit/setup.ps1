@@ -1,6 +1,7 @@
 # Sets up one lab PC: installs the kiosk and registers the PC with its number. Run as administrator.
 # The kit holds no login. The key the PC makes for itself is never shown.
-param([string]$Number, [switch]$NoQuestions, [switch]$Thawed)
+# -Hide is only for our test: it treats Edge, or "Edge,Chrome", as not installed.
+param([string]$Number, [switch]$NoQuestions, [switch]$Thawed, [string]$Hide)
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot; $target = 'C:\WorkshopKiosk'; $data = Join-Path $env:ProgramData 'LabControlStudentAgent'
 function Stop-Setup($text) {
@@ -8,13 +9,24 @@ function Stop-Setup($text) {
     if (Get-ScheduledTask -TaskName WorkshopKioskWatch -ErrorAction SilentlyContinue) { Enable-ScheduledTask -TaskName WorkshopKioskWatch | Out-Null; Start-ScheduledTask -TaskName WorkshopKioskWatch }
     Write-Host "`nSTOP: $text" -ForegroundColor Red; exit 1
 }
+# The main version of a browser that is installed for all accounts, 0 if it is not there.
+function Get-Version($name, $path) {
+    if ($Hide -match $name) { return 0 }
+    $found = @(${env:ProgramFiles(x86)}, $env:ProgramFiles | ForEach-Object { "$_\$path" } | Where-Object { Test-Path -LiteralPath $_ })
+    if ($found) { (Get-Item -LiteralPath $found[0]).VersionInfo.FileMajorPart } else { 0 }
+}
 try {
     if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Stop-Setup 'A rule of the school limits PowerShell on this PC. The kiosk cannot be set up here. Ask the school IT.' }
     if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Stop-Setup 'Right-click 1-SET-UP-THIS-PC.bat and choose "Run as administrator".' }
     if (-not [Environment]::Is64BitProcess) { Stop-Setup 'This PC has a 32-bit Windows. The kiosk needs 64 bits. Use another PC.' }
-    $edge = @(${env:ProgramFiles(x86)}, $env:ProgramFiles | ForEach-Object { "$_\Microsoft\Edge\Application\msedge.exe" } | Where-Object { Test-Path -LiteralPath $_ })[0]
-    if (-not $edge) { Stop-Setup 'Microsoft Edge is not installed on this PC. Install it first.' }
-    if ((Get-Item -LiteralPath $edge).VersionInfo.FileMajorPart -lt 120) { Stop-Setup 'Microsoft Edge is too old. Open edge://settings/help, let it update, then run this file again.' }
+    # Edge if it is there, otherwise Chrome.
+    $edge = Get-Version 'Edge' 'Microsoft\Edge\Application\msedge.exe'; $chrome = Get-Version 'Chrome' 'Google\Chrome\Application\chrome.exe'
+    if ($edge -ge 120) { $browser = 'Edge'; $other = 'Chrome' }
+    elseif ($chrome -ge 120) { $browser = 'Chrome'; $other = 'Edge'; Write-Host "Microsoft Edge is $(if ($edge) { 'too old' } else { 'not installed' }) on this PC, so it uses Google Chrome." }
+    elseif ($edge) { Stop-Setup 'Microsoft Edge is too old. Open edge://settings/help, let it update, then run this file again.' }
+    elseif ($chrome) { Stop-Setup 'Google Chrome is too old. Open chrome://settings/help, let it update, then run this file again.' }
+    elseif (Test-Path "$(Split-Path $env:PUBLIC)\*\AppData\Local\Google\Chrome\Application\chrome.exe" -ErrorAction SilentlyContinue) { Stop-Setup 'Google Chrome is installed for one account only, that does not count. Install Google Chrome or Microsoft Edge for all users, then run this file again.' }
+    else { Stop-Setup 'Install Microsoft Edge or Google Chrome for all users first, then run this file again. This PC has neither.' }
     if ((Get-PSDrive C).Free -lt 500MB) { Stop-Setup 'Less than 500 MB are free on drive C. Free some space first.' }
     # A restore program would take the kiosk away at the next restart. It is only looked for, never changed.
     $restore = @(Get-Service DFServ, SHDSERV -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName })
@@ -84,12 +96,25 @@ timeout /t 5
 '@
     $shell = New-Object -ComObject WScript.Shell; $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
     foreach ($item in @('Workshop kiosk', 'start.cmd'), @('Copy pairing code', 'copy-code.cmd')) { $link = $shell.CreateShortcut("$desktop\$($item[0]).lnk"); $link.TargetPath = "$target\$($item[1])"; $link.WorkingDirectory = $target; $link.Save() }
-    # Closed on this PC as long as the kiosk runs, also before a student signs in. Never put msedge.exe here.
-    Set-Content "$data\always-blocked.txt" 'chrome.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'chromium.exe', 'arc.exe', 'ucbrowser.exe', 'duckduckgo.exe', 'waterfox.exe', 'librewolf.exe', 'maxthon.exe', 'avastbrowser.exe', 'avgbrowser.exe' -Encoding ascii
-    # Edge windows without the extension: InPrivate, guest and new profiles. The values from before are noted for the removal.
-    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; $before = "$data\edge-policies.txt"
+    # Closed on this PC as long as the kiosk runs, also before a student signs in. Never put the browser of this PC here.
+    $closed = if ($browser -eq 'Edge') { 'chrome.exe' } else { 'msedge.exe' }
+    Set-Content "$data\always-blocked.txt" $closed, 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'chromium.exe', 'arc.exe', 'ucbrowser.exe', 'duckduckgo.exe', 'waterfox.exe', 'librewolf.exe', 'maxthon.exe', 'avastbrowser.exe', 'avgbrowser.exe' -Encoding ascii
+    Set-Content "$data\browser.txt" $browser -Encoding ascii
+    # If the PC used the other browser until now, that one gets its old values back, as in remove.ps1.
+    $keys = @{ Edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; Chrome = 'HKLM:\SOFTWARE\Policies\Google\Chrome' }
+    $policy = $keys[$other]; $before = "$data\$other-policies.txt"
+    if (Test-Path $before) {
+        foreach ($line in @(Get-Content $before)) {
+            if ($line -notmatch '^(InPrivateModeAvailability|IncognitoModeAvailability|BrowserGuestModeEnabled|BrowserAddProfileEnabled|BrowserAddPersonEnabled)=(\d*)$' -or -not (Test-Path $policy)) { continue }
+            if ($Matches[2]) { Set-ItemProperty $policy $Matches[1] ([int]$Matches[2]) -Type DWord } else { Remove-ItemProperty $policy $Matches[1] -ErrorAction SilentlyContinue }
+        }
+        Remove-Item $before
+        Write-Host "This PC used $other until now. Add the extension in $browser too, step 3 on the guide." -ForegroundColor Yellow
+    }
+    # Windows without the extension: InPrivate or Incognito, guest and new profiles. The values from before are noted for the removal.
+    $policy = $keys[$browser]; $before = "$data\$browser-policies.txt"
     if (-not (Test-Path $policy)) { New-Item $policy -Force | Out-Null }
-    $wanted = [ordered]@{ InPrivateModeAvailability = 1; BrowserGuestModeEnabled = 0; BrowserAddProfileEnabled = 0 }
+    $wanted = if ($browser -eq 'Edge') { [ordered]@{ InPrivateModeAvailability = 1; BrowserGuestModeEnabled = 0; BrowserAddProfileEnabled = 0 } } else { [ordered]@{ IncognitoModeAvailability = 1; BrowserGuestModeEnabled = 0; BrowserAddPersonEnabled = 0 } }
     if (-not (Test-Path $before)) { Set-Content $before ($wanted.Keys | ForEach-Object { "$_=$((Get-ItemProperty $policy).$_)" }) -Encoding ascii }
     foreach ($name in $wanted.Keys) { Set-ItemProperty $policy $name $wanted[$name] -Type DWord }
     Write-Host "Registering this PC as $Number..."
@@ -119,8 +144,8 @@ timeout /t 5
 Write-Host "`nDONE. $answer School: $school." -ForegroundColor Green
 Write-Host 'Check it on the dashboard, under "Registered computers".'
 Write-Host "Date and time on this PC: $(Get-Date -Format 'dddd d MMMM yyyy, HH:mm'). Is it right?"
-Write-Host 'From the next sign-in on, the kiosk starts by itself and closes Chrome, Firefox and other browsers, for every account, until it is removed.'
+Write-Host "From the next sign-in on, the kiosk starts by itself and closes $other, Firefox and other browsers, for every account, until it is removed."
 Write-Host 'If somebody ends the kiosk, it comes back within a minute. Task Manager is off for accounts without administrator rights.'
-Write-Host 'Edge opens no InPrivate and no guest windows until then.'
-Write-Host 'Next: step 3 on the guide (Edge).'
+Write-Host "$browser opens no $(if ($browser -eq 'Edge') { 'InPrivate' } else { 'Incognito' }) and no guest windows until then."
+Write-Host "Next: step 3 on the guide ($browser)."
 exit 0

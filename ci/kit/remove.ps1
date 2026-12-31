@@ -29,16 +29,20 @@ try {
         if ($loaded) { & reg.exe unload "HKU\$hive" *> $null }
         if (-not $undone) { throw "Task Manager could not be turned on again for account $sid." }
     }
-    # Edge gets back the values from before the setup.
-    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
-    foreach ($line in @(Get-Content "$data\edge-policies.txt" -ErrorAction SilentlyContinue)) {
-        if ($line -notmatch '^(InPrivateModeAvailability|BrowserGuestModeEnabled|BrowserAddProfileEnabled)=(\d*)$' -or -not (Test-Path $policy)) { continue }
-        if ($Matches[2]) { Set-ItemProperty $policy $Matches[1] ([int]$Matches[2]) -Type DWord } else { Remove-ItemProperty $policy $Matches[1] -ErrorAction SilentlyContinue }
+    # The browser of this PC gets back the values from before the setup.
+    $keys = @{ Edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; Chrome = 'HKLM:\SOFTWARE\Policies\Google\Chrome' }
+    foreach ($name in 'Edge', 'Chrome') {
+        $policy = $keys[$name]
+        foreach ($line in @(Get-Content "$data\$name-policies.txt" -ErrorAction SilentlyContinue)) {
+            if ($line -notmatch '^(InPrivateModeAvailability|IncognitoModeAvailability|BrowserGuestModeEnabled|BrowserAddProfileEnabled|BrowserAddPersonEnabled)=(\d*)$' -or -not (Test-Path $policy)) { continue }
+            if ($Matches[2]) { Set-ItemProperty $policy $Matches[1] ([int]$Matches[2]) -Type DWord } else { Remove-ItemProperty $policy $Matches[1] -ErrorAction SilentlyContinue }
+        }
     }
+    $browser = if ((Get-Content "$data\browser.txt" -ErrorAction SilentlyContinue) -eq 'Chrome') { 'Chrome' } else { 'Edge' }
     $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
     foreach ($name in 'Workshop kiosk', 'Copy pairing code') { Remove-Item "$desktop\$name.lnk" -ErrorAction SilentlyContinue }
     if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }
     if (Test-Path "$data\workshop-kit.txt") { Remove-Item -LiteralPath $data -Recurse -Force } elseif (Test-Path $data) { Write-Host "$data is not from this kit. It stays." }
 } catch { Write-Host "STOP: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
-Write-Host 'Removed. Now open Edge, Extensions, and remove "Lab Control Managed Websites" there.' -ForegroundColor Green
+Write-Host "Removed. Now open $browser, Extensions, and remove `"Lab Control Managed Websites`" there." -ForegroundColor Green
 exit 0
