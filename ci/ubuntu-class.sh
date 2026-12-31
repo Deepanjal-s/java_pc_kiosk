@@ -8,6 +8,7 @@ echo '127.0.0.1 vlgrrsmjezjnoimmwash.supabase.co plants.test other.test blocked.
 check() { local word=PASS; [ "$1" = 0 ] || { word=FAIL; failed=$((failed + 1)); }; echo "$word | $B: $2 | $(tr -s '\n ' '  ' <<< "$3" | cut -c 1-600)"; }
 finish() { [ $failed = 0 ] || { echo '--- window'; cat $school/drive/window; echo '--- calls and events'; tail -n 15 $school/calls.txt; tail -n 5 $school/events.txt | cut -c 1-1500; journalctl --no-pager -q -n 40 -u 'workshop-kiosk*'; tail -n 20 $school/browser.log; }; echo "$failed failed"; exit $failed; }
 within() { local end=$((SECONDS + $1)); shift; until "$@"; do [ $SECONDS -lt $end ] || return 1; sleep 0.5; done; }
+sed -i '/^XDG_CONFIG_HOME/d' /etc/environment   # GitHub's machines point every account to the folder of another one
 useradd -m -s /bin/bash student; uid=$(id -u student); chown student $school/drive
 as() { (cd /home/student && exec runuser -u student -- env -i HOME=/home/student USER=student LOGNAME=student PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus DISPLAY=:5 XAUTHORITY=/run/user/$uid/screen-key "$@"); }
 kiosks() { find /proc -maxdepth 2 -path '/proc/[0-9]*/exe' -user student -lname "$app/runtime/bin/java*" 2> /dev/null | cut -d/ -f3; }
@@ -22,13 +23,13 @@ sign_in() { systemd-run -q --collect --unit=school-screen -p User=student -p PAM
 signed_out() { [ -z "$(loginctl list-sessions --no-legend | awk '$3 == "student"')" ]; }; sign_out() { systemctl stop school-screen; within 60 signed_out && within 40 kiosk_off; }
 
 case $B in
-    chrome) exe=chrome.exe name='Google Chrome'; order() { curl -s -m 40 -G "http://127.0.0.1:9333/$1" --data-urlencode "u=$2"; }
+    chrome) exe=chrome.exe name='Google Chrome' window=google-chrome; order() { curl -s -m 40 -G "http://127.0.0.1:9333/$1" --data-urlencode "u=$2"; }
         start() { as env NODE_PATH=$school/node_modules node $school/browser.cjs /home/student/chrome-profile > $school/browser.log 2>&1 & within 40 up; }; up() { [ -n "$(order version)" ]; }
-        visit() { order go "$1"; }; own() { find /proc -maxdepth 2 -path '/proc/[0-9]*/exe' -user student -lname '/opt/google/chrome/chrome*' 2> /dev/null; } ;;
-    firefox) exe=firefox.exe name=Firefox; start() { as $app/firefox.sh "${@:-about:blank}" > $school/browser.log 2>&1 & sleep 10; own | grep -q .; }
+        visit() { order go "$1"; sleep 3; }; own() { find /proc -maxdepth 2 -path '/proc/[0-9]*/exe' -user student -lname '/opt/google/chrome/chrome*' 2> /dev/null; } ;;
+    firefox) exe=firefox.exe name='Mozilla Firefox' window=firefox; start() { as $app/firefox.sh "${@:-about:blank}" > $school/browser.log 2>&1 & sleep 10; own | grep -q .; }
         visit() { as $app/firefox.sh "$1" >> $school/browser.log 2>&1; sleep 4; }; own() { find /proc -maxdepth 2 -path '/proc/[0-9]*/exe' -user student -lname "$app/firefox/firefox*" 2> /dev/null; } ;;
 esac
-open() { own | grep -q .; }; quit() { own | cut -d/ -f3 | xargs -r kill -9 2> /dev/null; sleep 2; }
+open() { own | grep -q .; }; front() { as xdotool search --onlyvisible --class $window windowactivate %@ > /dev/null 2>&1; }; quit() { own | cut -d/ -f3 | xargs -r kill -9 2> /dev/null; sleep 2; }
 
 keytool -genkeypair -alias k -keyalg RSA -storetype PKCS12 -keystore $school/key.p12 -storepass changeit -dname CN=vlgrrsmjezjnoimmwash.supabase.co -ext san=dns:vlgrrsmjezjnoimmwash.supabase.co > /dev/null 2>&1; chmod 644 $school/key.p12
 java "$here/ubuntu/Classroom.java" $school > $school/s1 2> $school/s2 & trap "kill $!" EXIT; within 30 grep -q ready $school/s1; check $? 'the made-up school runs' "$(cat $school/s2)"
@@ -71,6 +72,8 @@ nothing_waits() { [ -z "$(find /home/student/.kiosk/pending -name '*.json')" ]; 
 n=$(awk -v f=$from '$1 >= f' $school/calls.txt | wc -l); [ $n -le 13 ]; check $? 'a page a minute for 6 minutes: at most 13 calls (the plan of PR 43 has 75 an hour, 7.5 in 6 minutes, at most 12 by its times)' "$n calls: $(awk -v f=$from '$1 >= f {print $2}' $school/calls.txt | sort | uniq -c | xargs)"
 for i in 1 2 3 4 5 6; do within 60 page http://plants.test/minute$i || break; done; check $? 'all six pages arrived'
 
+echo '--- the browser is only open'
+front; sleep 230; ! says 'not being saved' && ! records | grep -q 'without the kiosk'; check $? 'nearly 4 minutes without a new page: no false warning' "$(shown)"
 echo '--- time in front'
 visit http://plants.test/time > /dev/null; as xdotool search --sync --onlyvisible --name 'Lab Control' windowactivate > /dev/null 2>&1; sleep 6; within 70 row ".kind == \"usage\" and .process_name == \"$exe\" and ((.usage_duration_seconds // \"0\") | tonumber) > 20"; check $? "the time in $name is measured on an X11 desktop" "$(records | grep "$exe" | tail -n 3)"
 
@@ -93,7 +96,7 @@ sleep 32; visit http://plants.test/own-password > /dev/null; within 75 page http
 
 echo '--- the extension is off'
 if [ $B = chrome ]; then order off; else as $app/firefox/firefox --profile /home/student/.workshop-firefox --safe-mode > /dev/null 2>&1 & sleep 8; ! pgrep -u student -f -- --safe-mode > /dev/null; check $? 'Firefox in safe mode is closed'
-    quit; as env MOZ_SAFE_MODE_RESTART=1 $app/firefox.sh http://plants.test/no-extension > /dev/null 2>&1 & sleep 5; fi
+    quit; as env MOZ_SAFE_MODE_RESTART=1 $app/firefox.sh http://plants.test/no-extension > /dev/null 2>&1 & sleep 5; fi; front
 within 260 says 'Your pages are not being saved'; check $? 'the student sees the warning' "$(shown)"
 within 75 row ".kind == \"activity\" and .app_name == \"$name without the kiosk extension\""; check $? 'the teacher gets a row about it' "$(records | grep without)"
 if [ $B = chrome ]; then order on; else quit; start; fi; within 60 says 'Class active'; check $? 'with the extension on again the warning goes away' "$(shown)"
