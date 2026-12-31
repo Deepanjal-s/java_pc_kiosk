@@ -95,7 +95,7 @@ put_firefox() {
         [[ -e $f ]] || printf '[Desktop Entry]\nType=Application\nName=Firefox (workshop)\nExec=%s/firefox.sh %%u\nIcon=%s/firefox/browser/chrome/icons/default/default128.png\nTerminal=false\nStartupWMClass=firefox-esr\nCategories=Network;WebBrowser;\nMimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;\nX-Workshop-Kiosk=true\n' "$T" "$T" > "$f"
     done
     # Newer Ubuntu lets only known programs build their own safety box.
-    if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+    if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns && -e /etc/apparmor.d/abi/4.0 ]]; then
         printf 'abi <abi/4.0>,\nprofile workshop-kiosk-firefox %s/firefox/firefox{,-bin} flags=(unconfined) {\n  userns,\n}\n' "$T" > /etc/apparmor.d/workshop-kiosk-firefox
         apparmor_parser -r /etc/apparmor.d/workshop-kiosk-firefox || rm -f /etc/apparmor.d/workshop-kiosk-firefox
     fi
