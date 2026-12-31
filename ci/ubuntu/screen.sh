@@ -5,6 +5,7 @@ rm -f "$XAUTHORITY"; xauth -q -f "$XAUTHORITY" add "$DISPLAY" . "$(od -An -tx1 -
 Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -auth "$XAUTHORITY" & screen=$!
 trap 'kill $screen' EXIT; trap exit TERM   # signing out closes the screen
 until xdpyinfo > /dev/null 2>&1; do kill -0 $screen || exit 1; sleep 0.2; done
+if command -v openbox > /dev/null; then openbox & fi   # tells which window is in front, like a desktop
 # A real desktop tells the account's user manager about its screen in the same way.
-systemctl --user import-environment DISPLAY XAUTHORITY
+systemctl --user import-environment DISPLAY XAUTHORITY XDG_SESSION_TYPE
 wait $screen
