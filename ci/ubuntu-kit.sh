@@ -75,7 +75,7 @@ setup --number 2 --browser edge; [ $code = 1 ] && [[ $text == *'No connection to
 keytool -genkeypair -alias k -keyalg RSA -storetype PKCS12 -keystore $school/key.p12 -storepass changeit -dname CN=vlgrrsmjezjnoimmwash.supabase.co -ext san=dns:vlgrrsmjezjnoimmwash.supabase.co > /dev/null 2>&1; chmod 644 $school/key.p12
 java "$here/FakeSchool.java" $school > $school/s1 2> $school/s2 & trap "kill $!" EXIT; within 30 grep -q ready $school/s1; check $? 'the stand-in for the server runs' "$(< $school/s2)"
 export JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=$school/key.p12 -Djavax.net.ssl.trustStorePassword=changeit"
-mkdir -p /etc/environment.d; echo "JAVA_TOOL_OPTIONS=\"$JAVA_TOOL_OPTIONS\"" > /etc/environment.d/90-school-test.conf   # for the kiosk in the student's session
+mkdir -p /etc/systemd/system.conf.d; printf '[Manager]\nDefaultEnvironment="JAVA_TOOL_OPTIONS=%s"\n' "$JAVA_TOOL_OPTIONS" > /etc/systemd/system.conf.d/90-school-test.conf; systemctl daemon-reexec   # for the kiosk
 setup --number 7 --browser edge; [ $code = 1 ] && [[ $text == *'already registered from another computer'* ]] && [ ! -e $data/pc.properties ]; check $? 'a number of another computer is refused' "$text"
 setup --number 2 --browser edge; [ $code = 0 ] && [[ $text == *'DONE. Registered. This is PC 2.'* ]]; check $? 'setup works with only a number' "$text"; [ $code = 0 ] || finish; first=$(pcs)
 pairing=$(cat $data/pairing-code.txt); key=$(sed -n 's/^PC_KEY=//p' $data/pc.properties)
@@ -104,7 +104,7 @@ window() { as DISPLAY=:5 XAUTHORITY=/run/user/$uid/screen-key xwininfo -root -tr
 seen() { [ "$(tail -n 1 $school/seen.txt 2> /dev/null)" = true ]; }
 back() {   # <what> <how>: the student ends the kiosk, and it is measured how long it stays away
     local old gone=no start; old=$(kiosks); [ -n "$old" ] || { check 1 "$1" 'no kiosk was running'; return; }
-    if [ "$2" = kill ]; then as kill -9 $old; elif [ "$2" = exit ]; then as systemctl --user exit; else as systemctl --user stop "$(sed 's|.*/||;1q' "/proc/$(head -n 1 <<< "$old")/cgroup")"; fi 2> $school/end
+    as kill -9 $old 2> $school/end
     within 10 ended $old && gone=yes; start=$SECONDS
     [ $gone = yes ] && within 60 kiosk_on; check $? "$1" "gone=$gone, back after $((SECONDS - start)) s $(< $school/end)"
 }
@@ -117,8 +117,8 @@ for round in 'first sign-in' 'sign-in after a restart'; do
         [ "$(answer wrong)" = 401 ]; check $? 'a wrong code is refused' "$(answer wrong)"
         within 30 seen; check $? 'the running kiosk tells the server that PC 2 is on'
         back 'the student kills the kiosk, it comes back within 60 seconds' kill
-        within 30 reached; back 'the student stops it through their own user manager, it comes back within 60 seconds' stop
-        within 30 reached; back 'the student ends their whole user manager, it comes back within 60 seconds' exit
+        old=$(kiosks); unit=$(sed 's|.*/||;1q' "/proc/$old/cgroup"); for a in stop kill; do as systemctl --user $a "$unit"; as systemctl --no-ask-password $a "$unit"; done > /dev/null 2>&1
+        sleep 3; [ -n "$old" ] && [ "$(kiosks)" = "$old" ]; check $? 'the student cannot stop the kiosk through the services' "$unit"
         sleep 15; [ "$(kiosks | wc -l)" = 1 ]; check $? 'only one kiosk runs afterwards' "$(kiosks)"
         only 'after it came back' edge
         old=$(kiosks); setup --number 2 --browser edge; new_kiosk() { [ -n "$(kiosks)" ] && [ "$(kiosks)" != "$old" ]; }; [ $code = 0 ] && within 60 new_kiosk; check $? 'setup closes a running kiosk by itself, and it comes back' "$([ $code = 0 ] || echo "$text")"
@@ -143,6 +143,9 @@ for b in chrome firefox; do
         browse workshop; loaded() { cat /home/student/profile-*/extensions.json 2> /dev/null | jq -se 'any(.[].addons[]; .id == "kiosk@pragament.local" and .active)' > /dev/null; }
         within 30 loaded; check $? "with firefox: the extension is in it and switched on"; running "$(file_of workshop)" | xargs -r kill -9 2> /dev/null
         for p in firefox firefox_firefox workshop-firefox; do grep -q "^Exec=$app/firefox.sh" /usr/local/share/applications/$p.desktop || break; done; check $? 'with firefox: the icons open the Firefox of the kit'
+    fi
+    if [ $b = firefox ]; then   # the last check in this session, a desktop may not recover from it
+        as systemctl --user exit > /dev/null 2>&1; sleep 10; old=$(kiosks); [ -n "$old" ] && as kill -9 $old; within 10 ended $old; start=$SECONDS; within 60 reached; check $? 'the student ends all their services and the kiosk, it still comes back within 60 seconds' "after $((SECONDS - start)) s"
     fi
     rules_of $b; check $? "with $b: no private and no guest windows"
     remove; [ $code = 0 ] && [ -z "$(left)" ] && [ "$(rules)" = "$rules_before" ]; check $? "with $b: remove takes everything away" "$text $(diff <(echo "$rules_before") <(rules))"
