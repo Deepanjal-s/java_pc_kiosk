@@ -56,6 +56,7 @@ calls() {   # the calls of 6 minutes with a page a minute
 }
 timed() { row ".kind == \"usage\" and .process_name == \"$exe\" and ((.usage_duration_seconds // \"0\") | tonumber) > 20"; }
 offline() {   # no internet, and the service is killed too
+    local n   # the silent part counts the joins in its own n
     iptables -I OUTPUT -d 127.0.0.1 -p tcp --dport 443 -j REJECT --reject-with tcp-reset; cut_=$(date +%s); for i in 1 2 3; do visit http://plants.test/offline$i > /dev/null; sleep 2; done; sleep 60
     n=$(waiting plants.test/offline); [ "$n" = 3 ] && ! grep -q offline $school/events.txt; check $? 'without internet the pages wait on the disk' "$n wait"
     p=$(main); kill -9 "$p"; within 60 new_agent "$p"; check $? 'an administrator kills the service: it is back within 60 seconds' "before $p, now $(main)"
