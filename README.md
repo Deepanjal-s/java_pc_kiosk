@@ -374,7 +374,18 @@ to the Windows kiosk profile because queued records can include student data.
 
 Website rules apply to new top-level HTTP and HTTPS requests in paired Chrome and
 Edge profiles and cover subdomains. An allowed subdomain can override a blocked
-parent domain. The extension sends domain names and navigation outcomes only.
+parent domain.
+
+The extension sends the address and title of every page a student opens in a
+class, and of every blocked page. It records the page where a redirect ends, and
+pages that change without a reload. Before an address leaves the browser, the
+extension replaces the values of parameters such as `token`, `code`, `password`,
+`session`, `key` and `auth` with `removed`. It also takes out user names in front
+of the site name, codes in reset and invitation links, known token formats and
+e-mail addresses. A secret in an unusual place can still get through. Addresses
+are cut at 2,000 characters and titles at 300. Test these rules with
+`node --test src/test/browser-extension/*.mjs`. Apply migration
+`20261230000200` before using a dashboard that shows the addresses.
 Already open pages can remain visible until the next navigation. Website
 navigation duration is currently unavailable.
 

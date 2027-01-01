@@ -13,6 +13,8 @@ import java.util.function.Supplier;
 
 final class BrowserBridge implements AutoCloseable {
     private static final ObjectMapper JSON = new ObjectMapper();
+    // Room for an address and a title at their longest.
+    static final int MAX_BODY = 16384;
     private final HttpServer server;
 
     BrowserBridge(String token, Supplier<?> policy, Consumer<JsonNode> event) throws IOException {
@@ -33,8 +35,8 @@ final class BrowserBridge implements AutoCloseable {
                     exchange.sendResponseHeaders(200, body.length);
                     exchange.getResponseBody().write(body);
                 } else if (path.equals("/kiosk/event") && exchange.getRequestMethod().equals("POST")) {
-                    byte[] body = exchange.getRequestBody().readNBytes(2049);
-                    if (body.length > 2048) {
+                    byte[] body = exchange.getRequestBody().readNBytes(MAX_BODY + 1);
+                    if (body.length > MAX_BODY) {
                         exchange.sendResponseHeaders(413, -1);
                         return;
                     }

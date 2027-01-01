@@ -175,6 +175,22 @@ public final class SupabaseService {
         enqueue("activity", fields);
     }
 
+    /** Saves an opened or blocked page. The address and the title can be missing. */
+    public void logClassVisit(String pcName, String domain, String action, String address, String title, long visitedAt,
+                              String classCode, String studentId, String studentName, String sessionId) {
+        Map<String, String> page = new HashMap<>(Map.of("class_code", classCode, "app_name", domain,
+                "process_name", "web:" + domain, "student_id", studentId, "student_session_id", sessionId));
+        if (address != null) page.put("page_url", address);
+        if (title != null) page.put("page_title", title);
+        Map<String, String> activity = new HashMap<>(page);
+        activity.putAll(Map.of("pc_name", pcName, "action", action));
+        enqueue("activity", activity, visitedAt);
+        if (!action.equals("OPENED")) return;
+        Map<String, String> usage = new HashMap<>(page);
+        usage.putAll(Map.of("student_log", "Opened " + domain, "student_name", studentName));
+        enqueue("usage", usage, visitedAt);
+    }
+
     public void beginStudentSession(String classCode, String studentId) {
         studentSession = new StudentSession(classCode, studentId);
     }
