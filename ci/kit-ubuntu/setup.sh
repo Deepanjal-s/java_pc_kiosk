@@ -66,7 +66,7 @@ MODE=${MODE:-$present}
 case $MODE in
     visible) [[ ! $CODE ]] || stop 'A class code is only for the silent kiosk. Nothing was changed.';;
     silent)
-        if [[ ! $CODE && ! $QUIET ]]; then read -rp "Class code from the dashboard, for example 1A2B3C4D${code:+ (press Enter to keep $code)}: " CODE; fi
+        if [[ ! $CODE && ! $QUIET ]]; then read -rp "Class code, 8 letters and digits, for example 1A2B3C4D${code:+ (press Enter to keep $code)}: " CODE; fi
         CODE=${CODE:-$code}; CODE=${CODE//[[:space:]-]/}; CODE=${CODE^^}
         [[ $CODE =~ ^[0-9A-F]{8}$ ]] || stop 'The class code has 8 characters, 0 to 9 and A to F, for example 1A2B3C4D. Nothing was changed.';;
     *) stop 'The mode can be visible or silent. Nothing was changed.';;
