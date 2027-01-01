@@ -16,7 +16,7 @@ Get-ChildItem "$kit\program", "$kit\edge-extension" -Recurse -File | ForEach-Obj
 function Setup($number, $hide, $more) {
     $n = @(if ($number) { "-Number", $number }); if ($hide) { $n += '-Hide', $hide }; if ($more) { $n += $more }
     $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\setup.ps1" -NoQuestions @n 2>&1 | Out-String; $r = [pscustomobject]@{ code = $LASTEXITCODE; text = $o; state = State }
-    if (-not $r.code) { try { New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\LabControlKiosk Environment -PropertyType MultiString -Value ([string[]]"JAVA_TOOL_OPTIONS=$env:JAVA_TOOL_OPTIONS") -Force | Out-Null; Restart-Service LabControlKiosk } catch { Write-Host "INFO | the service did not start again: $_" } }
+    if (-not $r.code) { try { New-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\LabControlKiosk Environment -PropertyType MultiString -Value ([string[]]"JAVA_TOOL_OPTIONS=$env:JAVA_TOOL_OPTIONS") -Force | Out-Null; Restart-Service LabControlKiosk -ErrorAction SilentlyContinue; Start-Service LabControlKiosk } catch { Write-Host "INFO | the service did not start again: $_" } }
     $r
 }
 function Remove { $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\scripts\remove.ps1" -NoQuestions 2>&1 | Out-String; [pscustomobject]@{ code = $LASTEXITCODE; text = $o } }
@@ -182,7 +182,9 @@ if (SignIn $round) {
     Killed (Get-CimInstance Win32_Process -Filter "Name='$exe.exe'" | Where-Object { $_.ParentProcessId -eq $service }).ProcessId 'an administrator ends the Java program, it comes back within 60 seconds'
     Killed @(Pids KioskService)[0] 'an administrator ends the service, Java ends with it, and both come back within 60 seconds'
     Check (Until (75 - [Math]::Min(70, [int]$clock.Elapsed.TotalSeconds)) { (Watchdog).Count -eq 1 }) 'a stopped watchdog is started again by Windows'
-    Stop-Service LabControlKiosk; Check (Until 45 { (State) -match 'Running' }) 'a stopped service is started again by the watchdog' (Log)
+    # The watchdog can be so quick that Stop-Service finds the service running again and calls that a failure. The log of the service tells.
+$ends = { @(Select-String 'kiosk stopped with the service' "$data\private\service.log" -SimpleMatch).Count }; $n = & $ends
+Stop-Service LabControlKiosk -ErrorAction SilentlyContinue; Check (Until 20 { (& $ends) -gt $n }) 'an administrator can stop the service' (Get-Content "$data\private\service.log" -Tail 4); Check (Until 45 { (State) -match 'Running' }) 'a stopped service is started again by the watchdog' (Log)
 }
 SignOut $round
 $r = Setup '' '' ('-Mode', 'visible'); Check ($r.code -eq 0 -and $r.text -match 'Mode: students sign in' -and (Mode) -ceq 'MODE=visible' -and (Test-Path "$desk\Workshop kiosk.lnk")) 'from silent back to visible, the shortcut is there again' $(if ($r.code) { $r.text } else { Mode })
