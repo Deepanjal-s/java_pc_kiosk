@@ -10,7 +10,7 @@ async function bridge(path, body) {
     method: body ? 'POST' : 'GET',
     headers: {Authorization: 'Bearer ' + pairingToken},
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(3000),
+    signal: AbortSignal.timeout(10000), // many tabs at once and a slow disk
     cache: 'no-store',
   });
 }
@@ -34,7 +34,7 @@ function sync() {
       if (!response.ok) throw new Error('Browser policy unavailable');
       const policy = await response.json();
       await apply(policy.leaseMs > 0
-        ? {...policy, expires: Date.now() + Math.min(120000, policy.leaseMs)} : null);
+        ? {...policy, expires: Date.now() + Math.min(300000, policy.leaseMs)} : null);
     } catch {
       const {policy} = await chrome.storage.session.get('policy');
       if (!policy || Date.now() >= policy.expires) await apply(null);
@@ -50,8 +50,16 @@ async function start() {
   await sync();
 }
 
-chrome.runtime.onInstalled.addListener(start);
-chrome.runtime.onStartup.addListener(start);
+// The first page can be open before the extension is ready. The kiosk leaves out a page that it has already.
+async function startWithPage() {
+  await start();
+  for (const {id, url, title} of await chrome.tabs.query({active: true})) {
+    await visit({url, tabId: id, frameId: 0, timeStamp: Date.now()}, 'OPENED', {title: cleanTitle(title, url)});
+  }
+}
+
+chrome.runtime.onInstalled.addListener(startWithPage);
+chrome.runtime.onStartup.addListener(startWithPage);
 chrome.alarms.onAlarm.addListener(sync);
 chrome.storage.onChanged.addListener((_changes, area) => { if (area === 'local') void start(); });
 
@@ -59,15 +67,30 @@ async function visit(details, action, page = {}) {
   if (details.frameId !== 0 || details.tabId < 0) return false;
   const domain = domainOf(details.url);
   if (!domain) return false;
+  await sync(); // the browser, the class or the student can be new
   const {policy} = await chrome.storage.session.get('policy');
   if (!policy || Date.now() >= policy.expires) return false;
-  if (isBlocked(domain, policy.rules) !== (action === 'BLOCKED')) return false;
+  const blocked = isBlocked(domain, policy.rules);
+  if (action === 'BLOCKED' && !blocked) return false;
+  if (action === 'OPENED' && blocked) {
+    await leave(details.tabId, domain);
+    action = 'BLOCKED';
+  }
   try {
     return (await bridge('event', {domain, action, session: policy.session, url: cleanAddress(details.url),
       time: Math.round(details.timeStamp), ...page})).ok;
   } catch {
     return false; // bridge unavailable
   }
+}
+
+// The browser itself does not stop the first page after its start, a page that was open before the rule
+// and a site that works offline. A reload would open such a site again.
+async function leave(tabId, domain) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (domainOf(tab.url) === domain) await chrome.tabs.update(tabId, {url: 'about:blank'});
+  } catch { /* tab closed */ }
 }
 
 const pause = (milliseconds) => new Promise((resolve) => { setTimeout(resolve, milliseconds); });
@@ -93,13 +116,12 @@ async function sendTitle(tabId, address, id) {
 // The last address of each tab and the change without a reload that is waiting to be sent.
 const lastAddress = new Map();
 const waiting = new Map();
-const withoutAnchor = (address) => address?.replace(/#(?![!/]).*$/, '');
 
 async function opened(details) {
   if (details.frameId !== 0) return;
   void sendWaiting(details.tabId);
   const address = cleanAddress(details.url);
-  lastAddress.set(details.tabId, withoutAnchor(address));
+  lastAddress.set(details.tabId, address);
   const id = crypto.randomUUID();
   if (await visit(details, 'OPENED', {visit: id})) await sendTitle(details.tabId, address, id);
 }
@@ -117,8 +139,8 @@ async function sendWaiting(tabId, stillOpen = false) {
   clearTimeout(next.timer);
   waiting.delete(tabId);
   const address = cleanAddress(next.details.url);
-  if (withoutAnchor(address) === lastAddress.get(tabId)) return;
-  lastAddress.set(tabId, withoutAnchor(address));
+  if (address === lastAddress.get(tabId)) return;
+  lastAddress.set(tabId, address);
   let title = null;
   if (stillOpen) {
     try {

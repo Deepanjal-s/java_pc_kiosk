@@ -3,8 +3,10 @@ package com.labcontrol.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.io.Reader;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -15,7 +17,10 @@ import java.nio.file.StandardCopyOption;
 import java.nio.channels.FileChannel;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
 import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -23,11 +28,20 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public final class SupabaseService {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private static final int MAX_ATTEMPTS = 3;
-    private static final int SEEN_SECONDS = 30;
+    /** Without a class. In a class the check of the class rules says the same. */
+    private static final int SEEN_SECONDS = 300;
+    /** Records are collected and sent together. They wait on the disk, so nothing is lost when the PC is switched off. */
+    private static final int SEND_SECONDS = 45;
+    private static final int MAX_BATCH = 32;
     private static final String VERSION = "1.0.0";
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -42,6 +56,7 @@ public final class SupabaseService {
     }
     private record Event(String kind, Map<String, Object> fields) {}
     private record StudentSession(String classCode, String studentId) {}
+    private record ServerTime(long millis, long nanos) {}
 
     private final Configuration configuration;
     private final Thread writer;
@@ -51,6 +66,9 @@ public final class SupabaseService {
     private volatile String token;
     private volatile PcRegistration pc;
     private long tokenExpiresAt;
+    private volatile long lastSignal = System.nanoTime() - TimeUnit.SECONDS.toNanos(SEEN_SECONDS);
+    private final Semaphore sendNow = new Semaphore(0);
+    private volatile ServerTime serverTime;
 
     private SupabaseService(Configuration configuration) {
         this.configuration = configuration;
@@ -131,12 +149,7 @@ public final class SupabaseService {
     /** Calls a function that is open to the publishable key, for example the student sign-in. Sends no key of the PC. */
     public JsonNode publicCall(String operation, Map<String, ?> values) throws IOException, InterruptedException {
         if (configuration == null) throw new IOException("The kiosk settings are missing or wrong.");
-        HttpResponse<String> response;
-        try {
-            response = post("/rest/v1/rpc/" + operation, values, null, false);
-        } catch (IOException e) {
-            throw new IOException("No connection to the server. Check the internet and try again.");
-        }
+        HttpResponse<String> response = post("/rest/v1/rpc/" + operation, values, null, false);
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new IOException(response.statusCode() == 404 ? "This is not set up on the server yet. Tell your teacher."
                     : "The server answered with an error (HTTP " + response.statusCode() + ").");
@@ -149,7 +162,7 @@ public final class SupabaseService {
         try {
             while (true) {
                 PcRegistration current = pc;
-                if (current != null) {
+                if (current != null && System.nanoTime() - lastSignal >= TimeUnit.SECONDS.toNanos(SEEN_SECONDS)) {
                     try {
                         JsonNode answer = control("kiosk_pc_seen", Map.of());
                         if (answer.path("registered").isBoolean() && !answer.path("registered").asBoolean() && pc == current) {
@@ -157,10 +170,10 @@ public final class SupabaseService {
                             pc = null;
                         }
                     } catch (IOException e) {
-                        // The next try is in half a minute.
+                        // The next try is in 15 seconds.
                     }
                 }
-                Thread.sleep(SEEN_SECONDS * 1000L);
+                Thread.sleep(15_000);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -266,17 +279,19 @@ public final class SupabaseService {
         enqueue("activity", fields);
     }
 
-    /** Saves an opened or blocked page. The address and the title can be missing. */
+    /** Saves an opened page as usage and a blocked page as activity. The address and the title can be missing. */
     public void logClassVisit(String pcName, String domain, String action, String address, String title, long visitedAt,
                               String classCode, String studentId, String studentName, String sessionId) {
         Map<String, String> page = new HashMap<>(Map.of("class_code", classCode, "app_name", domain,
                 "process_name", "web:" + domain, "student_id", studentId, "student_session_id", sessionId));
         if (address != null) page.put("page_url", address);
         if (title != null) page.put("page_title", title);
-        Map<String, String> activity = new HashMap<>(page);
-        activity.putAll(Map.of("pc_name", pcName, "action", action));
-        enqueue("activity", activity, visitedAt);
-        if (!action.equals("OPENED")) return;
+        if (!action.equals("OPENED")) {
+            Map<String, String> activity = new HashMap<>(page);
+            activity.putAll(Map.of("pc_name", pcName, "action", action));
+            enqueue("activity", activity, visitedAt);
+            return;
+        }
         Map<String, String> usage = new HashMap<>(page);
         usage.putAll(Map.of("student_log", "Opened " + domain, "student_name", studentName));
         enqueue("usage", usage, visitedAt);
@@ -300,13 +315,22 @@ public final class SupabaseService {
         }
         Map<String, Object> event = new HashMap<>(fields);
         event.put("id", UUID.randomUUID().toString());
-        event.put("timestamp", timestamp);
+        event.put("timestamp", onServerTime(timestamp));
         Event entry = new Event(kind, event);
         if (configuration.spool() != null) {
             savePending(entry);
         } else if (!pending.offer(entry)) {
             System.err.println("Supabase log queue full. Event dropped.");
         }
+    }
+
+    /** The server refuses records from outside the class. So a wrong clock of the PC is corrected with the server's time. */
+    private long onServerTime(long timestamp) {
+        ServerTime known = serverTime;
+        if (known == null) return timestamp;
+        long wrongBy = System.currentTimeMillis() - known.millis()
+                - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - known.nanos());
+        return Math.abs(wrongBy) < 3000 ? timestamp : timestamp - wrongBy;
     }
 
     private synchronized void savePending(Event event) {
@@ -331,18 +355,24 @@ public final class SupabaseService {
             } finally {
                 Files.deleteIfExists(temp);
             }
-        } catch (IOException e) {
+        } catch (IOException | UncheckedIOException e) {
             System.err.println("Could not save an event to the kiosk offline queue.");
         }
     }
 
-    private void drainSpool() throws InterruptedException {
+    /** Sends the waiting records without waiting for the next round, for example at the end of a class. */
+    public void sendNow() {
+        sendNow.release();
+    }
+
+    /** Returns true if more records can be waiting. */
+    private boolean drainSpool() throws InterruptedException {
         Path folder = configuration.spool();
-        if (!Files.isDirectory(folder)) return;
+        if (!Files.isDirectory(folder)) return false;
         try {
             List<Path> paths;
             try (var files = Files.list(folder)) {
-                paths = files.filter(path -> path.toString().endsWith(".json")).sorted().limit(32).toList();
+                paths = files.filter(path -> path.toString().endsWith(".json")).sorted().limit(MAX_BATCH).toList();
             }
             List<Event> events = new ArrayList<>();
             List<Path> valid = new ArrayList<>();
@@ -356,10 +386,11 @@ public final class SupabaseService {
                     Files.move(path, path.resolveSibling(path.getFileName() + ".rejected"), StandardCopyOption.REPLACE_EXISTING);
                 }
             }
-            if (events.isEmpty()) return;
+            if (events.isEmpty()) return !paths.isEmpty();
             Delivery delivery = write(events);
             if (delivery == Delivery.ACCEPTED) {
                 for (Path path : valid) Files.deleteIfExists(path);
+                return paths.size() == MAX_BATCH;
             } else if (delivery == Delivery.REJECTED) {
                 for (int i = 0; i < events.size(); i++) {
                     Path path = valid.get(i);
@@ -369,21 +400,23 @@ public final class SupabaseService {
                             if (Files.exists(path)) Files.move(path, path.resolveSibling(path.getFileName() + ".rejected"),
                                     StandardCopyOption.REPLACE_EXISTING);
                         }
-                        case RETRY -> { return; }
+                        case RETRY -> { return false; }
                     }
                 }
+                return paths.size() == MAX_BATCH;
             }
-        } catch (IOException e) {
+        } catch (IOException | UncheckedIOException e) {
             System.err.println("Could not read or acknowledge kiosk offline activity.");
         }
+        return false;
     }
 
     private void writePending() {
         try {
             while (!Thread.currentThread().isInterrupted()) {
                 if (configuration.spool() != null) {
-                    drainSpool();
-                    Thread.sleep(1000);
+                    if (drainSpool()) continue;
+                    if (sendNow.tryAcquire(SEND_SECONDS, TimeUnit.SECONDS)) sendNow.drainPermits();
                     continue;
                 }
                 List<Event> batch = new ArrayList<>(32);
@@ -481,6 +514,7 @@ public final class SupabaseService {
             String accessToken = token;
             HttpResponse<String> response = post("/rest/v1/rpc/" + operation, values, accessToken, true);
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                lastSignal = System.nanoTime();
                 return response.body().isBlank() ? JSON.nullNode() : JSON.readTree(response.body());
             }
             if (response.statusCode() != 401 || attempt == 1) {
@@ -504,7 +538,31 @@ public final class SupabaseService {
         }
         PcRegistration registered = pc;
         if (asPc && registered != null) request.header("x-kiosk-key", registered.key());
-        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = send(request.build());
+        response.headers().firstValue("date").ifPresent(date -> {
+            try {
+                serverTime = new ServerTime(ZonedDateTime.parse(date, DateTimeFormatter.RFC_1123_DATE_TIME)
+                        .toInstant().toEpochMilli(), System.nanoTime());
+            } catch (DateTimeException ignored) {
+                // The time of an earlier answer stays.
+            }
+        });
+        return response;
+    }
+
+    /** The time limit of a request covers only the headers of the answer. If the line drops after them, this one ends it. */
+    private HttpResponse<String> send(HttpRequest request) throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<String>> answer = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        try {
+            return answer.get(TIMEOUT.toSeconds() * 2, TimeUnit.SECONDS);
+        } catch (ExecutionException | TimeoutException e) {
+            // With a clock that is wrong by months no secure connection is possible.
+            throw new IOException(e.getCause() instanceof SSLException
+                    ? "No secure connection to the server. Check the date and time of this PC."
+                    : "No connection to the server. Check the internet and try again.", e);
+        } finally {
+            answer.cancel(true);
+        }
     }
 
     private static final class AuthenticationException extends IOException {

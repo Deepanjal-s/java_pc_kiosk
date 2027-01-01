@@ -6,11 +6,11 @@ const secret = 'S3cretValue99';
 const site = 'https://example.org';
 
 test('ordinary addresses stay as they are', () => {
-  for (const address of [`${site}/`, `${site}/a/b.html?page=2&sort=name#part-3`,
+  for (const address of [`${site}/`, `${site}/a/b.html?page=2&sort=name`,
     'https://www.google.com/search?q=how+do+plants+grow&hl=en', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s',
     'https://en.wikipedia.org/wiki/Token_ring', `${site}/?keyword=key&postcode=560001&author=Rao&q=pass%20the%20ball`,
     `${site}/%E0%A4%B9?q=%E0%A4%AD%E0%A4%BE&empty=&flag`, `${site}/join/us`, `${site}/reset/password`,
-    'https://docs.google.com/document/d/1AbC-dEf_123/edit#heading=h.1', `${site}:8443/x`]) {
+    'https://docs.google.com/document/d/1AbC-dEf_123/edit', `${site}:8443/x`, `${site}/#/lesson/3`, `${site}/#!/lesson/3?x=1`]) {
     assert.equal(cleanAddress(address), address);
   }
 });
@@ -40,7 +40,9 @@ test('no secret is left in an address, wherever it stands', () => {
     `${site}/?next=${encodeURIComponent(`${site}/reset/${secret}`)}`, `${site}/?token=${secret}=${secret}`,
     `${site}/?%74oken=${secret}`, `${site}/?x=eyJhbGciOi.${secret}.${secret}`, `${site}/eyJhbGciOi.${secret}.${secret}`,
     `${site}/?x=ghp_${secret}`, `${site}/?user=${secret}@mail.example`, `${site}/?user=${secret}%40mail.example`,
-    `${site}/u/${secret}@mail.example/x`, `${site}/${secret}%40mail.example`, `${site}/?${secret}@mail.example`]) {
+    `${site}/u/${secret}@mail.example/x`, `${site}/${secret}%40mail.example`, `${site}/?${secret}@mail.example`,
+    `${site}/?next=%2Flogin%3Ftoken%3D${secret}%ZZ`, `${site}/?next=%2Flogin%3Ftoken%3D${secret}%E0%A4`, `${site}/?next=%2Freset%2F${secret}%`,
+    `${site}/file/abCD12#${secret}`, `${site}/#room=1a2b,${secret}`]) {
     const clean = cleanAddress(address);
     assert.ok(!clean.includes(secret), `${address} became ${clean}`);
     assert.ok(clean.startsWith(`${site}/`), clean);
@@ -49,11 +51,22 @@ test('no secret is left in an address, wherever it stands', () => {
 });
 
 test('long addresses are cut, others are refused', () => {
-  assert.equal(cleanAddress(`${site}/?q=${'a'.repeat(5000)}`).length, 2000);
-  assert.ok(!cleanAddress(`${site}/?q=${'a'.repeat(1980)}&token=${secret}`).includes(secret));
+  assert.equal(cleanAddress(`${site}/?q=${'a'.repeat(5000)}`).length, 500);
+  assert.ok(!cleanAddress(`${site}/?q=${'a'.repeat(480)}&token=${secret}`).includes(secret));
   for (const address of ['file:///home/x', 'chrome://settings', 'edge://newtab', 'data:text/html,x', 'x', undefined]) {
     assert.equal(cleanAddress(address), null);
   }
+});
+
+test('a cut never leaves half a character or a secret', () => {
+  for (let i = 0; i < 12; i++) {
+    const hindi = cleanAddress(`${site}/${'a'.repeat(i)}${'पाठ😀'.repeat(200)}`);
+    assert.ok(hindi.length > 488 && hindi.length <= 500, hindi.length);
+    assert.doesNotThrow(() => decodeURIComponent(hindi));
+    const next = encodeURIComponent(`https://other.example/cb?token=${secret}&x=${'é'.repeat(4000)}`);
+    assert.ok(!cleanAddress(`${site}/?${'a'.repeat(i)}=1&next=${next}`).includes(secret));
+  }
+  assert.equal(cleanAddress(`${site}/?q=100%&x=%E0%A4`), `${site}/?q=100%&x=%E0%A4`);
 });
 
 test('a title keeps its words and loses its secrets', () => {

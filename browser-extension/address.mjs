@@ -1,6 +1,6 @@
 // Takes secrets out of page addresses and titles before they leave the browser.
 const removed = 'removed';
-const maxAddress = 2000;
+const maxAddress = 500; // the kiosk keeps no more
 const maxTitle = 300;
 const maxInput = 8000; // cut before cleaning, so that a huge address cannot slow the browser down
 
@@ -21,13 +21,12 @@ export function isSecretName(name) {
 function decode(text) {
   let value = text.replaceAll('+', ' ');
   for (let round = 0; round < 4 && value.includes('%'); round++) {
-    try {
-      const next = decodeURIComponent(value);
-      if (next === value) break;
-      value = next;
-    } catch {
-      break;
-    }
+    // Piece by piece, so that a broken or cut percent sign does not hide a secret in the rest.
+    const next = value.replace(/%[0-7][0-9a-f]|(%[89a-f][0-9a-f])+/gi, (piece) => {
+      try { return decodeURIComponent(piece); } catch { return piece; }
+    });
+    if (next === value) break;
+    value = next;
   }
   return value;
 }
@@ -83,9 +82,19 @@ function cleanPath(path) {
 
 function cleanFragment(fragment) {
   const at = fragment.indexOf('?');
-  const path = at < 0 ? fragment : fragment.slice(0, at);
-  const clean = path.startsWith('/') || path.startsWith('!') ? cleanPath(path) : cleanParameters(path);
+  const clean = cleanPath(at < 0 ? fragment : fragment.slice(0, at));
   return at < 0 ? clean : `${clean}?${cleanParameters(fragment.slice(at + 1))}`;
+}
+
+// Not in the middle of a character such as %E0%A4%B9.
+function cut(address) {
+  for (let end = maxAddress; end > maxAddress - 12 && end < address.length; end--) {
+    try {
+      decodeURIComponent(address.slice(0, end));
+      return address.slice(0, end);
+    } catch { /* one shorter */ }
+  }
+  return address.slice(0, maxAddress);
 }
 
 export function cleanAddress(value) {
@@ -93,8 +102,9 @@ export function cleanAddress(value) {
   try { url = new URL(value.slice(0, maxInput)); } catch { return null; }
   if (!['http:', 'https:'].includes(url.protocol)) return null;
   const query = url.search ? `?${cleanParameters(url.search.slice(1))}` : '';
-  const fragment = url.hash ? `#${cleanFragment(url.hash.slice(1))}` : '';
-  return `${url.protocol}//${url.host}${cleanPath(url.pathname)}${query}${fragment}`.slice(0, maxAddress);
+  // Behind # stands a page only with / or !. Anything else is a place on the page or a key, as on mega.nz.
+  const fragment = /^#[!/]/.test(url.hash) ? `#${cleanFragment(url.hash.slice(1))}` : '';
+  return cut(`${url.protocol}//${url.host}${cleanPath(url.pathname)}${query}${fragment}`);
 }
 
 export function cleanTitle(value, address) {

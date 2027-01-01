@@ -39,6 +39,10 @@ public final class ManagedClass implements AutoCloseable {
     private final ScheduledExecutorService heartbeat = scheduler("ClassPolicyHeartbeat");
     private final ScheduledExecutorService monitoring = scheduler("ClassProcessMonitor");
     private final String user = ProcessHandle.current().info().user().orElse("");
+    /** Seconds until the next check of the class rules. */
+    private static final int CHECK = 120, AFTER_CHANGE = 5, AFTER_ERROR = 30;
+    private volatile long nextCheck = System.nanoTime();
+    private final Repeats repeats = new Repeats();
     private volatile Student student;
     private volatile Rules rules;
     /** Closed as long as the kiosk runs, also without a class. The list is a file on this PC. */
@@ -48,7 +52,9 @@ public final class ManagedClass implements AutoCloseable {
     private Focus focus;
     private Student openFor;
     private Set<String> opened = Set.of();
-    private BrowserBridge browser;
+    /** Null if this PC has no pairing code. */
+    private BridgePort browser;
+    private final ExtensionWatch extension = new ExtensionWatch();
     private JsonNode websites;
     private long websiteVersion = -1;
     private static final long TITLE_WAIT_SECONDS = 2;
@@ -61,10 +67,10 @@ public final class ManagedClass implements AutoCloseable {
     public ManagedClass() {
         String pairing = System.getenv("KIOSK_BROWSER_TOKEN");
         if (pairing != null && pairing.matches("[A-Za-z0-9_-]{32,128}")) {
-            try { browser = new BrowserBridge(pairing, this::browserPolicy, this::browserEvent); }
-            catch (IOException e) { System.err.println("Could not start the managed browser bridge."); }
+            browser = new BridgePort(() -> new BrowserBridge(pairing, this::browserPolicy, this::browserEvent));
+            titles.scheduleWithFixedDelay(() -> browser.check(WindowsSession.isAtScreen()), 0, 5, TimeUnit.SECONDS);
         }
-        heartbeat.scheduleWithFixedDelay(this::refresh, 0, 10, TimeUnit.SECONDS);
+        heartbeat.scheduleWithFixedDelay(() -> { if (System.nanoTime() - nextCheck >= 0) refresh(); }, 0, 5, TimeUnit.SECONDS);
         monitoring.scheduleWithFixedDelay(this::scan, 0, 2, TimeUnit.SECONDS);
     }
 
@@ -82,6 +88,9 @@ public final class ManagedClass implements AutoCloseable {
         if (current == null) return "Joined. Waiting for class policy.";
         if (System.nanoTime() >= current.deadline()) return "Policy expired. Waiting for the kiosk to reconnect.";
         if (!AppControl.isSupported()) return "Class active. " + AppControl.UNAVAILABLE;
+        if (browser != null && extension.isSilent()) {
+            return "Your pages are not being saved: the kiosk extension in Edge does not answer. Tell your teacher.";
+        }
         String noTime = AppControl.timeInFrontUnavailable();
         return "Class active. Monitoring and restrictions are running." + (noTime == null ? "" : " " + noTime);
     }
@@ -143,6 +152,7 @@ public final class ManagedClass implements AutoCloseable {
         Student current = student;
         if (current == null) return;
         Rules previous = rules;
+        checkAgainIn(AFTER_ERROR);
         try {
             Map<String, Object> parameters = new HashMap<>();
             parameters.put("p_student", current.id());
@@ -158,6 +168,7 @@ public final class ManagedClass implements AutoCloseable {
                     rules = null;
                     websites = null;
                     websiteVersion = -1;
+                    service.sendNow();
                     System.out.println("Class ended. Class restrictions were removed.");
                     return;
                 }
@@ -173,9 +184,14 @@ public final class ManagedClass implements AutoCloseable {
                 }
                 blocked.addAll(alwaysBlocked);
                 status = AppControl.status(status, !blocked.isEmpty(), AppControl.isSupported());
-                long lease = Math.max(0, Math.min(120, response.path("lease_seconds").asLong()));
+                long lease = Math.max(0, Math.min(300, response.path("lease_seconds").asLong()));
                 rules = new Rules(response.path("version").asLong(), System.nanoTime() + TimeUnit.SECONDS.toNanos(lease),
                         Set.copyOf(blocked), status);
+                // After a change one more check follows, so the teacher sees that the new rule works on this PC.
+                // A server without the change for the free plan gives only two minutes, and so does the end of a class.
+                boolean changed = previous == null || previous.version() != rules.version()
+                        || !previous.status().equals(rules.status());
+                checkAgainIn(changed ? AFTER_CHANGE : lease > CHECK ? CHECK : CHECK / 2);
             }
             long version = response.path("version").asLong();
             if (browser != null && version != websiteVersion) {
@@ -192,6 +208,10 @@ public final class ManagedClass implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    private void checkAgainIn(int seconds) {
+        nextCheck = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
     }
 
     /** Adds the apps to close on this system and returns the status. A rule for the other system's apps is no failure. */
@@ -213,13 +233,16 @@ public final class ManagedClass implements AutoCloseable {
     }
 
     private synchronized Map<String, ?> browserPolicy() {
-        if (student == null || rules == null || websites == null) return Map.of("leaseMs", 0);
+        extension.heard();
+        // Right after "Switch user" the browser of the other account can still reach this kiosk.
+        if (!WindowsSession.isAtScreen() || student == null || rules == null || websites == null) return Map.of("leaseMs", 0);
         long lease = TimeUnit.NANOSECONDS.toMillis(rules.deadline() - System.nanoTime());
         if (lease <= 0) return Map.of("leaseMs", 0);
         return Map.of("leaseMs", lease, "session", student.id(), "rules", websites);
     }
 
     private synchronized void browserEvent(JsonNode event) {
+        extension.heard();
         String id = event.path("visit").asText("");
         if (!event.has("domain")) {
             saveVisit(untitled.remove(id), text(event, "title", MAX_TITLE));
@@ -240,8 +263,8 @@ public final class ManagedClass implements AutoCloseable {
         }, TITLE_WAIT_SECONDS, TimeUnit.SECONDS);
     }
 
-    private static final int MAX_ADDRESS = 2000;
-    private static final int MAX_TITLE = 300;
+    private static final int MAX_ADDRESS = 500;
+    private static final int MAX_TITLE = 150;
 
     /** Reads a visit from the extension, or null if it is not valid. */
     static Visit visit(JsonNode event, long now) {
@@ -271,6 +294,8 @@ public final class ManagedClass implements AutoCloseable {
         if (waiting == null) return;
         Student current = waiting.student();
         Visit visit = waiting.visit();
+        String page = visit.address() == null ? visit.domain() : visit.address();
+        if (!repeats.isNew(current.id(), visit.action() + " " + page, visit.time())) return;
         service.logClassVisit(service.computerName(), visit.domain(), visit.action(), visit.address(), title, visit.time(),
                 current.classCode(), current.roll(), current.name(), current.id());
     }
@@ -305,7 +330,8 @@ public final class ManagedClass implements AutoCloseable {
                     if (student != current || rules != currentRules || System.nanoTime() >= currentRules.deadline()) return;
                     if (currentRules.blocked().contains(name)) {
                         if (process.destroyForcibly()) {
-                            if (blockedLogged.add(name)) {
+                            if (blockedLogged.add(name)
+                                    && repeats.isNew(current.id(), "BLOCKED " + name, System.currentTimeMillis())) {
                                 service.logClassActivity(service.computerName(), app, name, "BLOCKED", current.classCode(), current.roll(), current.id());
                             }
                         } else if (process.isAlive()) {
@@ -351,7 +377,8 @@ public final class ManagedClass implements AutoCloseable {
     private String managedName(ProcessHandle process) {
         var metadata = process.info();
         if (!user.equalsIgnoreCase(metadata.user().orElse("")) || metadata.command().isEmpty()) return null;
-        return RunningApps.name(process).filter(managed(AppControl.isWindows())::contains).orElse(null);
+        return RunningApps.name(process)
+                .filter(name -> managed(AppControl.isWindows()).contains(name) || alwaysBlocked.contains(name)).orElse(null);
     }
 
     private synchronized void sampleForeground(Student current, Rules currentRules) {
@@ -366,6 +393,7 @@ public final class ManagedClass implements AutoCloseable {
             finishFocus(now);
             return;
         }
+        if ("msedge.exe".equals(process)) checkExtension(current);
         if (focus != null && focus.student() == current && focus.process().equals(process)
                 && now - focus.lastSample() <= 5000 && now >= focus.lastSample()) {
             focus = new Focus(current, process, focus.startedAt(), now);
@@ -374,7 +402,20 @@ public final class ManagedClass implements AutoCloseable {
         finishFocus(now);
         if (process != null) {
             focus = new Focus(current, process, now, now);
-            service.logClassActivity(service.computerName(), UsageMonitor.getFriendlyAppName(process), process, "OPENED",
+            // Shows an app that is still in use. Each use is saved with its time when it ends.
+            if (repeats.isFirst(current.id(), "OPENED " + process)) {
+                service.logClassActivity(service.computerName(), UsageMonitor.getFriendlyAppName(process), process, "OPENED",
+                        current.classCode(), current.roll(), current.id());
+            }
+        }
+    }
+
+    /** The teacher sees one line in the activity of this student. It goes out with the other records. */
+    private void checkExtension(Student current) {
+        if (browser == null) return;
+        extension.edgeInFront();
+        if (extension.isSilent() && repeats.isFirst(current.id(), "SILENT EXTENSION")) {
+            service.logClassActivity(service.computerName(), "Edge without the kiosk extension", "msedge.exe", "OPENED",
                     current.classCode(), current.roll(), current.id());
         }
     }
@@ -407,6 +448,7 @@ public final class ManagedClass implements AutoCloseable {
             websiteVersion = -1;
         }
         if (previous == null) return;
+        service.sendNow();
         try {
             service.control("kiosk_leave_class", Map.of("p_student", previous.id()));
         } catch (IOException e) {
@@ -419,9 +461,9 @@ public final class ManagedClass implements AutoCloseable {
     @Override
     public void close() {
         leave();
-        if (browser != null) browser.close();
         heartbeat.shutdownNow();
         monitoring.shutdownNow();
         titles.shutdownNow();
+        if (browser != null) browser.close();
     }
 }
