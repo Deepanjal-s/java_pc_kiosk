@@ -35,7 +35,7 @@ public class Main {
     /** Used by the setup: says which class a code belongs to, without joining it. */
     private static int checkClass(String code) {
         try {
-            JsonNode answer = SupabaseService.shared().control("kiosk_join_pc", Map.of("p_class", code, "p_join", false));
+            JsonNode answer = SupabaseService.shared().control("kiosk_join_pc", Map.of("p_class", code.trim().toUpperCase(java.util.Locale.ROOT), "p_join", false));
             System.out.println(answer.hasNonNull("error") ? answer.path("error").asText()
                     : "Class: " + answer.path("class_name").asText());
             return answer.hasNonNull("class_name") ? 0 : 1;
