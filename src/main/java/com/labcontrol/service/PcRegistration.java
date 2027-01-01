@@ -87,9 +87,15 @@ record PcRegistration(String pcName, String key) {
                     + "(Get-CimInstance Win32_ComputerSystemProduct).UUID");
             if (parts.size() != 2) throw new IOException("Could not read the id of this PC. Please try again.");
         } else {
-            parts = List.of(Files.readString(Path.of("/etc/machine-id")).strip());
+            // Copied PCs can share this id too. Only the setup, as administrator, may read the mainboard's.
+            parts = linuxParts(Files.readString(Path.of("/etc/machine-id")), Path.of("/sys/class/dmi/id/product_uuid"));
         }
         return pcId(parts);
+    }
+
+    static List<String> linuxParts(String machine, Path mainboard) throws IOException {
+        return Files.isReadable(mainboard) ? List.of(machine.strip(), Files.readString(mainboard).strip())
+                : List.of(machine.strip());
     }
 
     static String pcId(List<String> parts) throws IOException {
