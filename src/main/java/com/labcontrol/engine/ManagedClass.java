@@ -41,6 +41,8 @@ public final class ManagedClass implements AutoCloseable {
     private final String user = ProcessHandle.current().info().user().orElse("");
     private volatile Student student;
     private volatile Rules rules;
+    /** Closed as long as the kiosk runs, also without a class. The list is a file on this PC. */
+    private final Set<String> alwaysBlocked = AlwaysBlocked.read(AlwaysBlocked.defaultFile(), managed(AppControl.isWindows()));
     private static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Kolkata");
     private record Focus(Student student, String process, long startedAt, long lastSample) {}
     private Focus focus;
@@ -169,6 +171,7 @@ public final class ManagedClass implements AutoCloseable {
                 } else {
                     return;
                 }
+                blocked.addAll(alwaysBlocked);
                 status = AppControl.status(status, !blocked.isEmpty(), AppControl.isSupported());
                 long lease = Math.max(0, Math.min(120, response.path("lease_seconds").asLong()));
                 rules = new Rules(response.path("version").asLong(), System.nanoTime() + TimeUnit.SECONDS.toNanos(lease),
@@ -283,6 +286,7 @@ public final class ManagedClass implements AutoCloseable {
         if (current == null || currentRules == null || System.nanoTime() >= currentRules.deadline()
                 || user.isBlank() || !AppControl.isSupported()) {
             synchronized (this) { finishFocus(System.currentTimeMillis()); }
+            closeAlwaysBlocked();
             return;
         }
         Set<String> blockedLogged = new HashSet<>();
@@ -315,6 +319,19 @@ public final class ManagedClass implements AutoCloseable {
         }
         if (AppControl.timeInFrontUnavailable() == null) sampleForeground(current, currentRules);
         else logOpened(current, currentRules, open);
+    }
+
+    /** Without a class nothing is logged and nothing is sent. */
+    private void closeAlwaysBlocked() {
+        if (alwaysBlocked.isEmpty() || user.isBlank() || !AppControl.isSupported()) return;
+        try (var processes = ProcessHandle.allProcesses()) {
+            processes.filter(process -> {
+                String name = managedName(process);
+                return name != null && alwaysBlocked.contains(name);
+            }).forEach(ProcessHandle::destroyForcibly);
+        } catch (RuntimeException e) {
+            System.err.println("Unable to inspect managed applications.");
+        }
     }
 
     /** Without the window in front, an app counts as opened when it starts. Its time stays unknown. */
