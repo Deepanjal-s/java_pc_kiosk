@@ -1,6 +1,7 @@
 package com.labcontrol.cli;
 
 import com.labcontrol.engine.ManagedClass;
+import com.labcontrol.service.StudentSignIn;
 import com.labcontrol.service.SupabaseService;
 
 import javax.swing.*;
@@ -9,32 +10,46 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.util.List;
 
 public final class StudentKioskWindow {
     private final OneWindow only;
     private final ManagedClass kiosk = new ManagedClass();
     private final JFrame window = new JFrame("Lab Control Student Kiosk");
     private final JLabel status = new JLabel("No active class");
-    private final JTextField code = new JTextField(20);
-    private final JTextField roll = new JTextField(20);
-    private final JTextField name = new JTextField(20);
-    private final JButton join = new JButton("Join class");
+    private final JRadioButton withPin = new JRadioButton("Class PIN", true);
+    private final JRadioButton withPassword = new JRadioButton("My password");
+    private final JRadioButton newPassword = new JRadioButton("Set my password");
+    private final JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+    private final JTextField admission = new JTextField(20);
+    private final JTextField phone = new JTextField(20);
+    private final JPasswordField classPin = new JPasswordField(20);
+    private final JPasswordField password = new JPasswordField(20);
+    private final JPasswordField repeat = new JPasswordField(20);
+    private final JButton join = new JButton("Sign in");
 
     public StudentKioskWindow(OneWindow only) {
         this.only = only;
     }
 
     public void show() {
-        JPanel form = new JPanel(new GridLayout(0, 2, 8, 8));
-        form.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
-        form.add(new JLabel("Class code"));
-        form.add(code);
-        form.add(new JLabel("Roll number"));
-        form.add(roll);
-        form.add(new JLabel("Student name"));
-        form.add(name);
-        form.add(join);
-        form.add(status);
+        JPanel form = new JPanel(new BorderLayout(8, 8));
+        form.setBorder(BorderFactory.createEmptyBorder(12, 16, 12, 16));
+        JPanel methods = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        ButtonGroup group = new ButtonGroup();
+        for (JRadioButton method : new JRadioButton[] {withPin, withPassword, newPassword}) {
+            group.add(method);
+            methods.add(method);
+            method.addActionListener(event -> showFields());
+        }
+        form.add(methods, BorderLayout.NORTH);
+        form.add(fields, BorderLayout.CENTER);
+        JPanel bottom = new JPanel(new BorderLayout(8, 8));
+        bottom.add(join, BorderLayout.WEST);
+        bottom.add(status, BorderLayout.CENTER);
+        form.add(bottom, BorderLayout.SOUTH);
+        window.getRootPane().setDefaultButton(join);
+        showFields();
         JPanel number = new JPanel(new GridLayout(0, 2, 8, 8));
         number.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
         number.add(new JLabel("Number of this PC"));
@@ -54,12 +69,12 @@ public final class StudentKioskWindow {
                 window.setState(Frame.ICONIFIED);
             }
         });
-        join.addActionListener(event -> joinClass());
+        join.addActionListener(event -> signIn());
         installTray();
         new Timer(1000, event -> {
             showPage();
             if (only.isAskedToShow()) bringBack();
-            String current = kiosk.sessionStatus();
+            String current = currentStatus();
             if (!current.equals(lastStatus)) {
                 lastStatus = current;
                 status.setText(current);
@@ -67,8 +82,7 @@ public final class StudentKioskWindow {
                 if (tray != null) tray.setToolTip("Lab Control - " + current);
             }
         }).start();
-        window.pack();
-        window.setSize(630, window.getHeight());
+        fitWindow();
         window.setLocationRelativeTo(null);
         window.setVisible(true);
     }
@@ -143,34 +157,101 @@ public final class StudentKioskWindow {
         window.setAlwaysOnTop(false);
     }
 
-    private void joinClass() {
-        String classCode = code.getText().strip();
-        String rollNumber = roll.getText().strip();
-        String studentName = name.getText().strip();
-        if (classCode.isEmpty() || rollNumber.isEmpty() || studentName.isEmpty()) {
-            status.setText("Enter all three fields.");
+    /** Shows the fields of the chosen way to sign in: the same ones as in LevelUp. */
+    private void showFields() {
+        fields.removeAll();
+        addField("Admission number", admission);
+        if (!withPassword.isSelected()) {
+            addField("Registered phone number", phone);
+            addField("Class PIN (6 digits from your teacher)", classPin);
+        }
+        if (!withPin.isSelected()) addField(newPassword.isSelected() ? "New password" : "Password", password);
+        if (newPassword.isSelected()) addField("New password again", repeat);
+        fields.revalidate();
+        fields.repaint();
+        if (window.isVisible()) fitWindow();
+    }
+
+    /** Wide enough for the status text, also with a long name. */
+    private void fitWindow() {
+        window.pack();
+        window.setSize(Math.max(760, window.getWidth()), window.getHeight());
+    }
+
+    private void addField(String text, JTextField field) {
+        JLabel label = new JLabel(text);
+        label.setLabelFor(field);
+        fields.add(label);
+        fields.add(field);
+    }
+
+    private void clearSecrets() {
+        for (JTextField field : new JTextField[] {phone, classPin, password, repeat}) field.setText("");
+    }
+
+    private void signIn() {
+        String number = admission.getText(), phoneNumber = phone.getText();
+        String pin = new String(classPin.getPassword()), secret = new String(password.getPassword());
+        boolean byPassword = withPassword.isSelected(), setPassword = newPassword.isSelected();
+        if (setPassword && !secret.equals(new String(repeat.getPassword()))) {
+            status.setText("The two passwords are not the same.");
             return;
         }
         join.setEnabled(false);
-        status.setText("Joining class...");
+        status.setText("Signing in...");
         Thread worker = new Thread(() -> {
-            String result;
+            String result = null;
             try {
-                kiosk.join(classCode, rollNumber, studentName);
-                result = kiosk.sessionStatus();
+                StudentSignIn student = new StudentSignIn(service);
+                String token = byPassword ? student.withPassword(number, secret)
+                        : setPassword ? student.setPassword(number, phoneNumber, pin, secret)
+                        : student.withClassPin(number, phoneNumber, pin);
+                try {
+                    List<ManagedClass.OpenClass> open = kiosk.joinSignedIn(token, null);
+                    if (!open.isEmpty()) {
+                        String chosen = chooseClass(open);
+                        if (chosen == null) result = "Not joined. Sign in again to choose a class.";
+                        else if (!kiosk.joinSignedIn(token, chosen).isEmpty()) result = "This class is not open any more.";
+                    }
+                } finally {
+                    student.end(token);
+                }
             } catch (IOException e) {
                 result = e.getMessage();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                result = "Class join interrupted.";
+                result = "Sign-in stopped.";
             }
             String message = result;
             SwingUtilities.invokeLater(() -> {
-                status.setText(message);
-                join.setEnabled(kiosk.sessionStatus().equals("No active class"));
+                boolean joined = kiosk.studentName() != null;
+                if (joined) {
+                    clearSecrets();
+                    withPin.setSelected(true);
+                    showFields();
+                }
+                status.setText(message == null ? currentStatus() : message);
+                join.setEnabled(!joined);
             });
-        }, "StudentClassJoin");
+        }, "StudentSignIn");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    private String chooseClass(List<ManagedClass.OpenClass> open) throws InterruptedException {
+        ManagedClass.OpenClass[] chosen = new ManagedClass.OpenClass[1];
+        try {
+            SwingUtilities.invokeAndWait(() -> chosen[0] = (ManagedClass.OpenClass) JOptionPane.showInputDialog(window,
+                    "Which class are you in?", "Choose your class", JOptionPane.QUESTION_MESSAGE, null,
+                    open.toArray(), open.get(0)));
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw new IllegalStateException(e);
+        }
+        return chosen[0] == null ? null : chosen[0].code();
+    }
+
+    private String currentStatus() {
+        String name = kiosk.studentName();
+        return (name == null ? "" : name + ": ") + kiosk.sessionStatus();
     }
 }

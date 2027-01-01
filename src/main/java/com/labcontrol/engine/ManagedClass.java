@@ -6,9 +6,11 @@ import com.labcontrol.service.SupabaseService;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
@@ -82,8 +84,44 @@ public final class ManagedClass implements AutoCloseable {
         return "Class active. Monitoring and restrictions are running." + (noTime == null ? "" : " " + noTime);
     }
 
+    /** An open class the student can choose. */
+    public record OpenClass(String code, String name) {
+        @Override
+        public String toString() { return name; }
+    }
+
+    /** Joins the open class with a signed-in student. If several are open and none was chosen, returns them instead. */
+    public List<OpenClass> joinSignedIn(String token, String classCode) throws IOException, InterruptedException {
+        Map<String, Object> parameters = new HashMap<>();
+        parameters.put("p_token", token);
+        parameters.put("p_class", classCode);
+        JsonNode joined = service.control("kiosk_join_student", parameters);
+        if (joined.path("classes").isArray()) {
+            List<OpenClass> open = new ArrayList<>();
+            for (JsonNode item : joined.path("classes")) {
+                String subject = item.path("subject").asText("");
+                open.add(new OpenClass(item.path("class_code").asText(),
+                        item.path("class_name").asText() + (subject.isBlank() ? "" : " - " + subject)));
+            }
+            return open;
+        }
+        begin(joined, joined.path("admission_number").asText(), joined.path("name").asText());
+        return List.of();
+    }
+
+    /** The name of the student in the class, from the school's list, or null. */
+    public String studentName() {
+        Student current = student;
+        return current == null ? null : current.name();
+    }
+
+    /** The older way to join, with a class code and typed names. Only for a PC with its own login. */
     public void join(String code, String roll, String name) throws IOException, InterruptedException {
         JsonNode joined = service.control("kiosk_join_class", Map.of("p_code", code, "p_roll", roll, "p_name", name));
+        begin(joined, roll, name);
+    }
+
+    private void begin(JsonNode joined, String roll, String name) throws IOException {
         if (joined.hasNonNull("error")) throw new IOException(joined.path("error").asText());
         String id = joined.path("student_session").asText();
         String classCode = joined.path("class_code").asText();

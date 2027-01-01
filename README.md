@@ -309,7 +309,15 @@ purged. Verify a second teacher sees only their own class and cache.
    internal `class_code` to each registered device's `class_codes` array in
    `kiosk_private.kiosks`. The join code identifies an active session and
    does not grant access to unregistered computers.
-4. Start the Java client with `--cli`. In the student's Windows account, run
+4. The student opens the kiosk window and signs in like in LevelUp and HTML Studio:
+   with admission number, registered phone and class PIN, or with admission number and own
+   password. Then they join the open class, or choose one if several are open. The name and
+   the admission number in the logs come from the school's student list. This needs
+   [student sign-in](supabase/migrations/20261231000100_student_sign_in.sql) and, before it,
+   the backend migrations 001 to 004, 008 and 009 of `expressjs_api_erp_supabase`.
+   PIN, phone and password are not saved on the PC.
+   The older way still works for a PC with its own login: start the Java client with `--cli`.
+   In the student's Windows account, run
    `join-class JOIN_CODE ROLL_NUMBER Student Name`. Run `leave-class` to
    end the local session. Student names and roll numbers are entered at join
    and remain operator-provided identities. No roster verification is enabled.
