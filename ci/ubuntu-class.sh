@@ -164,6 +164,7 @@ if [ $B = chrome ]; then order on; else quit; start; fi; within 60 says 'Class a
 
 echo '--- sign out, and in again on a Wayland desktop'
 quit; sign_out; check $? 'after signing out the kiosk is gone' "$(loginctl list-sessions --no-legend)"
+as env XDG_SESSION_TYPE=x11 sleep 300 &   # a program left over from the first sign-in
 sign_in wayland; check $? 'at the next sign-in it starts by itself' "$(shown)"
 sleep 12; out_of_class; check $? 'the same account signed in again: nobody is in the class any more' "$(shown)"
 do_ own S-1 wrong-pass; within 15 says "Those details didn't work"; check $? 'a wrong password is refused' "$(shown)"

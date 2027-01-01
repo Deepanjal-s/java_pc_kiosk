@@ -27,19 +27,21 @@ while sleep 5; do
         [[ $Class == user && $State == active && $User -ge 1000 && $User -ne 65534 ]] || continue
         # A desktop can also be started by hand from a text screen. And a student can give their own session another type.
         [[ $Type =~ ^(x11|wayland)$ ]] || pgrep -u "$User" -x 'Xorg|Xwayland|gnome-shell' >/dev/null || continue
-        desktops+="$User "; screens+=("$session $User $Name")
+        desktops+="$User "; [[ $Type =~ ^(x11|wayland)$ ]] || Type=-; screens+=("$session $User $Name $Type")
         # A sign-in over the network has no seat and is always active. The one with the seat is at the screen.
         if [[ ! $at || $Seat && ! $at_seat ]]; then at="$session $User $Name" at_seat=$Seat; fi
     done
     # First of all the file, so that a slow desktop cannot hold it up. Moved, so that nobody reads half a line.
     { [[ ! $at ]] || echo "$at"; } > "$R/at-screen.new" && chmod 644 "$R/at-screen.new" && mv -f "$R/at-screen.new" "$R/at-screen"
     for screen_of in "${screens[@]}"; do
-        read -r session User Name <<< "$screen_of"
+        read -r session User Name kind <<< "$screen_of"
         if running "$User"; then tries[$User]=0; continue; fi
         bus=(XDG_RUNTIME_DIR="/run/user/$User" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$User/bus"); found=()
         # The desktop tells the account's own manager which screen it has. If a start with that did not last, a program on the screen tells it.
         tries[$User]=$((${tries[$User]:-0} + 1))
         if ((tries[$User] % 2)); then from_manager || from_programs || continue; else from_programs || from_manager || continue; fi
+        # The system knows which kind of desktop this is. A program left over from an earlier sign-in can say something old.
+        if [[ $kind != - ]]; then mapfile -t found < <(printf '%s\n' "${found[@]}" | grep -vE "^XDG_SESSION_TYPE=$([[ $kind == x11 ]] && echo '|^WAYLAND_DISPLAY=')"; echo "XDG_SESSION_TYPE=$kind"); fi
         systemd-run --quiet --collect --unit="$U-$User" --uid="$Name" "${bus[@]/#/--setenv=}" "${found[@]/#/--setenv=}" "$T/start.sh" || echo "Could not start the kiosk for session $session."
     done
     # The session program of an account that is not on the screen ends: after a sign-out, and when somebody else uses the PC.
