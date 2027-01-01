@@ -16,6 +16,91 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SupabaseServiceTest extends TestCase {
+    public void testRegisteredPcUsesItsKeyAndKeepsOneNumber() throws Exception {
+        var folder = Files.createTempDirectory("kiosk-register-test");
+        var file = folder.resolve("pc.properties");
+        var calls = new LinkedBlockingQueue<JsonNode>();
+        var keys = new LinkedBlockingQueue<String>();
+        var refused = new AtomicBoolean();
+        var json = new ObjectMapper();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/rest/v1/rpc/", exchange -> {
+            JsonNode body = json.readTree(exchange.getRequestBody());
+            boolean register = exchange.getRequestURI().getPath().endsWith("kiosk_register_pc");
+            if (register) calls.add(body);
+            String key = exchange.getRequestHeaders().getFirst("x-kiosk-key");
+            keys.add((register ? "register " : "event ") + key);
+            assertNull(exchange.getRequestHeaders().getFirst("Authorization"));
+            boolean refuse = refused.get();
+            byte[] answer = (refuse ? "{\"code\":\"42501\"}" : body.path("p_number").asText().equals("9")
+                    ? "{\"error\":\"PC 9 is already registered from another computer.\"}"
+                    : register ? "{\"pc_name\":\"2\",\"again\":false}" : "{\"registered\":true}").getBytes(StandardCharsets.UTF_8);
+            try (exchange) {
+                exchange.sendResponseHeaders(refuse ? 401 : 200, answer.length);
+                exchange.getResponseBody().write(answer);
+            }
+        });
+        server.start();
+        URI origin = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+        var spool = folder.resolve("spool");
+        var service = new SupabaseService(origin, "test", file, spool);
+        try {
+            assertTrue(service.needsPcNumber());
+            try {
+                service.registerPc("9", "a".repeat(64));
+                fail("A number of another computer must be refused");
+            } catch (java.io.IOException e) {
+                assertEquals("PC 9 is already registered from another computer.", e.getMessage());
+            }
+            assertTrue(service.needsPcNumber());
+            assertFalse(Files.exists(file));
+            assertEquals("2", service.registerPc("2", "a".repeat(64)));
+            assertFalse(service.needsPcNumber());
+            assertEquals("2", service.computerName());
+            calls.take();
+            String key = calls.take().path("p_key").asText();
+            assertTrue(key.matches("[0-9a-f]{64}"));
+            assertEquals("register null", keys.take());
+            assertEquals("register null", keys.take());
+            service.logActivity("2", "Edge", "msedge.exe", "OPENED");
+            assertEquals("event " + key, keys.poll(10, TimeUnit.SECONDS));
+
+            // An event the server refuses is put aside. It must not hold up the next ones.
+            refused.set(true);
+            service.logActivity("2", "Edge", "msedge.exe", "OPENED");
+            for (int i = 0; i < 100 && !hasRejected(spool); i++) Thread.sleep(100);
+            assertTrue(hasRejected(spool));
+        } finally {
+            service.stopWriter();
+        }
+        var restarted = new SupabaseService(origin, "test", file, folder.resolve("spool2"));
+        assertEquals("2", restarted.computerName());
+        restarted.stopWriter();
+        // The registration belongs to one server. With another project the PC asks for its number again.
+        var elsewhere = new SupabaseService(URI.create("http://localhost:9"), "test", file, folder.resolve("spool3"));
+        assertTrue(elsewhere.needsPcNumber());
+        elsewhere.stopWriter();
+        server.stop(0);
+    }
+
+    private static boolean hasRejected(java.nio.file.Path spool) throws java.io.IOException {
+        try (var files = Files.list(spool)) {
+            return files.anyMatch(path -> path.toString().endsWith(".rejected"));
+        }
+    }
+
+    public void testPcIdIsStableAndDiffersByMainboard() throws Exception {
+        var one = PcRegistration.pcId(java.util.List.of("GUID", "Board-1"));
+        assertEquals(one, PcRegistration.pcId(java.util.List.of("guid", "BOARD-1")));
+        assertFalse(one.equals(PcRegistration.pcId(java.util.List.of("GUID", "Board-2"))));
+        try {
+            PcRegistration.pcId(java.util.List.of("GUID", " "));
+            fail("A missing part must not give an id");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().startsWith("Could not read"));
+        }
+    }
+
     public void testVisitIsSavedInBothListsWithAddressTitleAndTime() throws Exception {
         var folder = Files.createTempDirectory("kiosk-visit-test");
         // Nothing listens on this port, so the events stay in the folder.

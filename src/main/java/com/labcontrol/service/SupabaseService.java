@@ -27,13 +27,19 @@ import java.util.concurrent.ArrayBlockingQueue;
 public final class SupabaseService {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private static final int MAX_ATTEMPTS = 3;
+    private static final int SEEN_SECONDS = 30;
+    private static final String VERSION = "1.0.0";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final class Shared {
         private static final SupabaseService INSTANCE = new SupabaseService(loadConfiguration());
     }
 
-    private record Configuration(URI origin, String key, String email, String password, Path spool, String pcName) {}
+    private record Configuration(URI origin, String key, String email, String password, Path spool, String pcName,
+                                 Path registration) {
+        /** Only PCs of the older setup have their own login. The others register with their number. */
+        boolean hasLogin() { return !email.isBlank(); }
+    }
     private record Event(String kind, Map<String, Object> fields) {}
     private record StudentSession(String classCode, String studentId) {}
 
@@ -43,11 +49,18 @@ public final class SupabaseService {
     private final ArrayBlockingQueue<Event> pending = new ArrayBlockingQueue<>(256);
     private volatile StudentSession studentSession;
     private volatile String token;
+    private volatile PcRegistration pc;
     private long tokenExpiresAt;
 
     private SupabaseService(Configuration configuration) {
         this.configuration = configuration;
         if (configuration != null) {
+            if (!configuration.hasLogin()) {
+                pc = PcRegistration.load(configuration.registration(), configuration.origin().getHost());
+                Thread seen = new Thread(this::reportSeen, "SupabasePcSeen");
+                seen.setDaemon(true);
+                seen.start();
+            }
             writer = new Thread(this::writePending, "SupabaseLogWriter");
             writer.setDaemon(true);
             writer.start();
@@ -62,7 +75,12 @@ public final class SupabaseService {
     }
 
     SupabaseService(URI origin, String key, String email, String password, Path spool) {
-        this(new Configuration(origin, key, email, password, spool, ""));
+        this(new Configuration(origin, key, email, password, spool, "", null));
+    }
+
+    // A PC without a login. Its number and key are in the registration file.
+    SupabaseService(URI origin, String key, Path registration, Path spool) {
+        this(new Configuration(origin, key, "", "", spool, "", registration));
     }
 
     public static SupabaseService shared() {
@@ -70,10 +88,83 @@ public final class SupabaseService {
     }
 
     public String computerName() {
+        PcRegistration registered = pc;
+        if (registered != null) return registered.pcName();
         if (configuration != null && !configuration.pcName().isBlank()) {
             return configuration.pcName();
         }
         return System.getenv().getOrDefault("COMPUTERNAME", "PC-1");
+    }
+
+    /** True if this PC has no number yet, or the teacher has freed its number. */
+    public boolean needsPcNumber() {
+        return configuration != null && !configuration.hasLogin() && pc == null;
+    }
+
+    /**
+     * Registers this PC with its number. Doing it again on the same PC updates its entry and never makes a second one.
+     * Returns the number as saved.
+     */
+    public synchronized String registerPc(String number) throws IOException, InterruptedException {
+        return registerPc(number, null);
+    }
+
+    synchronized String registerPc(String number, String pcId) throws IOException, InterruptedException {
+        if (configuration == null) throw new IOException("The kiosk settings are missing or wrong.");
+        if (configuration.hasLogin()) throw new IOException("This PC has its own login and needs no number.");
+        String server = configuration.origin().getHost(), newKey = PcRegistration.newKey();
+        Path prepared = PcRegistration.prepare(configuration.registration(), server, newKey);
+        try {
+            JsonNode answer = publicCall("kiosk_register_pc", Map.of("p_number", number,
+                    "p_pc_id", pcId == null ? PcRegistration.pcId() : pcId, "p_key", newKey, "p_version", VERSION));
+            if (answer.hasNonNull("error")) throw new IOException(answer.path("error").asText());
+            String name = answer.path("pc_name").asText();
+            if (name.isBlank()) throw new IOException("The server did not confirm the PC number.");
+            PcRegistration.finish(prepared, configuration.registration(), server, name, newKey);
+            pc = new PcRegistration(name, newKey);
+            return name;
+        } finally {
+            Files.deleteIfExists(prepared);
+        }
+    }
+
+    /** Calls a function that is open to the publishable key, for example the student sign-in. Sends no key of the PC. */
+    public JsonNode publicCall(String operation, Map<String, ?> values) throws IOException, InterruptedException {
+        if (configuration == null) throw new IOException("The kiosk settings are missing or wrong.");
+        HttpResponse<String> response;
+        try {
+            response = post("/rest/v1/rpc/" + operation, values, null, false);
+        } catch (IOException e) {
+            throw new IOException("No connection to the server. Check the internet and try again.");
+        }
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IOException(response.statusCode() == 404 ? "This is not set up on the server yet. Tell your teacher."
+                    : "The server answered with an error (HTTP " + response.statusCode() + ").");
+        }
+        return response.body().isBlank() ? JSON.nullNode() : JSON.readTree(response.body());
+    }
+
+    /** Tells the server that this PC is on, also without a class. */
+    private void reportSeen() {
+        try {
+            while (true) {
+                PcRegistration current = pc;
+                if (current != null) {
+                    try {
+                        JsonNode answer = control("kiosk_pc_seen", Map.of());
+                        if (answer.path("registered").isBoolean() && !answer.path("registered").asBoolean() && pc == current) {
+                            System.err.println("The number of this PC was freed in the dashboard.");
+                            pc = null;
+                        }
+                    } catch (IOException e) {
+                        // The next try is in half a minute.
+                    }
+                }
+                Thread.sleep(SEEN_SECONDS * 1000L);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     void stopWriter() throws InterruptedException {
@@ -108,15 +199,15 @@ public final class SupabaseService {
                     || origin.getRawUserInfo() != null || origin.getRawQuery() != null
                     || origin.getRawFragment() != null
                     || !(origin.getPath().isEmpty() || "/".equals(origin.getPath()))
-                    || !key.matches("sb_publishable_[A-Za-z0-9_-]+") || email.isBlank() || password.isBlank()) {
+                    || !key.matches("sb_publishable_[A-Za-z0-9_-]+") || email.isBlank() != password.isBlank()) {
                 throw new IllegalArgumentException();
             }
             String localAppData = System.getenv("LOCALAPPDATA");
             Path base = localAppData == null ? Path.of(System.getProperty("user.home"), ".kiosk")
                     : Path.of(localAppData, "LabControlStudentAgent");
-            UUID scope = UUID.nameUUIDFromBytes((origin.getHost() + "|" + email).getBytes(StandardCharsets.UTF_8));
+            UUID scope = UUID.nameUUIDFromBytes((origin.getHost() + "|" + (email.isBlank() ? "registered-pc" : email)).getBytes(StandardCharsets.UTF_8));
             return new Configuration(origin, key, email, password, base.resolve("pending").resolve(scope.toString()),
-                    setting(local, "KIOSK_PC_NAME").strip());
+                    setting(local, "KIOSK_PC_NAME").strip(), PcRegistration.defaultFile());
         } catch (IOException | RuntimeException e) {
             System.err.println("Supabase logging disabled. Check the kiosk configuration.");
             return null;
@@ -311,14 +402,20 @@ public final class SupabaseService {
     private enum Delivery { ACCEPTED, REJECTED, RETRY }
 
     private Delivery write(List<Event> batch) {
+        if (needsPcNumber()) return Delivery.RETRY;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
                 authenticate();
                 HttpResponse<String> response = post("/rest/v1/rpc/record_kiosk_events",
-                        Map.of("p_events", batch), token);
+                        Map.of("p_events", batch), token, true);
                 int status = response.statusCode();
                 if (status >= 200 && status < 300) {
                     return Delivery.ACCEPTED;
+                }
+                // Without a login the server answers 401 instead of 403 when it refuses an event.
+                if (status == 401 && !configuration.hasLogin() && response.body().contains("\"42501\"")) {
+                    System.err.println("The server refused an event of this PC.");
+                    return Delivery.REJECTED;
                 }
                 if (status == 401) {
                     token = null;
@@ -356,11 +453,11 @@ public final class SupabaseService {
     }
 
     private synchronized void authenticate() throws IOException, InterruptedException {
-        if (token != null && System.currentTimeMillis() < tokenExpiresAt) {
+        if (!configuration.hasLogin() || token != null && System.currentTimeMillis() < tokenExpiresAt) {
             return;
         }
         HttpResponse<String> response = post("/auth/v1/token?grant_type=password",
-                Map.of("email", configuration.email(), "password", configuration.password()), null);
+                Map.of("email", configuration.email(), "password", configuration.password()), null, false);
         if (response.statusCode() != 200) {
             throw new AuthenticationException(response.statusCode());
         }
@@ -382,7 +479,7 @@ public final class SupabaseService {
         for (int attempt = 0; attempt < 2; attempt++) {
             authenticate();
             String accessToken = token;
-            HttpResponse<String> response = post("/rest/v1/rpc/" + operation, values, accessToken);
+            HttpResponse<String> response = post("/rest/v1/rpc/" + operation, values, accessToken, true);
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 return response.body().isBlank() ? JSON.nullNode() : JSON.readTree(response.body());
             }
@@ -394,7 +491,7 @@ public final class SupabaseService {
         throw new IOException("Class service rejected kiosk authentication.");
     }
 
-    private HttpResponse<String> post(String path, Map<String, ?> body, String accessToken)
+    private HttpResponse<String> post(String path, Map<String, ?> body, String accessToken, boolean asPc)
             throws IOException, InterruptedException {
         HttpRequest.Builder request = HttpRequest.newBuilder(configuration.origin().resolve(path))
                 .timeout(TIMEOUT)
@@ -405,6 +502,8 @@ public final class SupabaseService {
             request.header("Authorization", "Bearer " + accessToken);
             request.header("Prefer", "return=minimal");
         }
+        PcRegistration registered = pc;
+        if (asPc && registered != null) request.header("x-kiosk-key", registered.key());
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 

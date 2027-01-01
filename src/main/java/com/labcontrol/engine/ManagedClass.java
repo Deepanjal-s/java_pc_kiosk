@@ -36,7 +36,6 @@ public final class ManagedClass implements AutoCloseable {
     private final SupabaseService service = SupabaseService.shared();
     private final ScheduledExecutorService heartbeat = scheduler("ClassPolicyHeartbeat");
     private final ScheduledExecutorService monitoring = scheduler("ClassProcessMonitor");
-    private final String pc = service.computerName();
     private final String user = ProcessHandle.current().info().user().orElse("");
     private volatile Student student;
     private volatile Rules rules;
@@ -231,7 +230,7 @@ public final class ManagedClass implements AutoCloseable {
         if (waiting == null) return;
         Student current = waiting.student();
         Visit visit = waiting.visit();
-        service.logClassVisit(pc, visit.domain(), visit.action(), visit.address(), title, visit.time(),
+        service.logClassVisit(service.computerName(), visit.domain(), visit.action(), visit.address(), title, visit.time(),
                 current.classCode(), current.roll(), current.name(), current.id());
     }
 
@@ -265,7 +264,7 @@ public final class ManagedClass implements AutoCloseable {
                     if (currentRules.blocked().contains(name)) {
                         if (process.destroyForcibly()) {
                             if (blockedLogged.add(name)) {
-                                service.logClassActivity(pc, app, name, "BLOCKED", current.classCode(), current.roll(), current.id());
+                                service.logClassActivity(service.computerName(), app, name, "BLOCKED", current.classCode(), current.roll(), current.id());
                             }
                         } else if (process.isAlive()) {
                             rules = new Rules(currentRules.version(), currentRules.deadline(), currentRules.blocked(), "FAILED");
@@ -287,7 +286,7 @@ public final class ManagedClass implements AutoCloseable {
         for (String process : open) {
             if (opened.contains(process)) continue;
             String app = UsageMonitor.getFriendlyAppName(process);
-            service.logClassActivity(pc, app, process, "OPENED", current.classCode(), current.roll(), current.id());
+            service.logClassActivity(service.computerName(), app, process, "OPENED", current.classCode(), current.roll(), current.id());
             service.addClassUsage(current.classCode(), app, process, current.name(), current.roll(), current.id());
         }
         openFor = current;
@@ -320,7 +319,7 @@ public final class ManagedClass implements AutoCloseable {
         finishFocus(now);
         if (process != null) {
             focus = new Focus(current, process, now, now);
-            service.logClassActivity(pc, UsageMonitor.getFriendlyAppName(process), process, "OPENED",
+            service.logClassActivity(service.computerName(), UsageMonitor.getFriendlyAppName(process), process, "OPENED",
                     current.classCode(), current.roll(), current.id());
         }
     }
