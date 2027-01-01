@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: bbe37dbb59ff02e1b6e5d9f86f1cc8eab9a71fa7
+          ref: f26264a1d9df1f8452a4de0c6f186feacb441dba
           path: kiosk
       - name: Build
         shell: pwsh
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: bbe37dbb59ff02e1b6e5d9f86f1cc8eab9a71fa7
+          ref: f26264a1d9df1f8452a4de0c6f186feacb441dba
           path: kiosk
       - name: Build
         shell: pwsh
@@ -73,7 +73,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: bbe37dbb59ff02e1b6e5d9f86f1cc8eab9a71fa7
+          ref: f26264a1d9df1f8452a4de0c6f186feacb441dba
           path: kiosk
       - name: Real Edge
         shell: pwsh
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: bbe37dbb59ff02e1b6e5d9f86f1cc8eab9a71fa7
+          ref: f26264a1d9df1f8452a4de0c6f186feacb441dba
           path: kiosk
       - name: Build the kit
         run: |
@@ -139,7 +139,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: bbe37dbb59ff02e1b6e5d9f86f1cc8eab9a71fa7
+          ref: f26264a1d9df1f8452a4de0c6f186feacb441dba
           path: kiosk
       - name: Build the kit
         run: |
@@ -166,7 +166,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: bbe37dbb59ff02e1b6e5d9f86f1cc8eab9a71fa7
+          ref: f26264a1d9df1f8452a4de0c6f186feacb441dba
           path: kiosk
       - name: Build the kit
         run: |
