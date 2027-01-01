@@ -34,6 +34,35 @@ jobs:
           name: program
           path: kiosk/dist/windows/LabControlStudentAgent-Windows-1.0.0.zip
           retention-days: 3
+  wclass:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [Edge, Chrome]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: bbe37dbb59ff02e1b6e5d9f86f1cc8eab9a71fa7
+          path: kiosk
+      - name: Build
+        shell: pwsh
+        working-directory: kiosk
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+          ./scripts/build-windows-installer.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Class
+        shell: pwsh
+        run: |
+          npm install --ignore-scripts --no-save --no-audit --no-fund puppeteer-core@24
+          ./ci/windows-class.ps1 kiosk\dist\windows\LabControlStudentAgent-Windows-1.0.0.zip kiosk\browser-extension ${{ matrix.browser }}
   edge:
     runs-on: windows-latest
     timeout-minutes: 10
