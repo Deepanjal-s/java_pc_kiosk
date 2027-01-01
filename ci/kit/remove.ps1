@@ -3,16 +3,19 @@ param([switch]$NoQuestions)
 $ErrorActionPreference = 'Stop'; $target = 'C:\WorkshopKiosk'; $data = Join-Path $env:ProgramData 'LabControlStudentAgent'
 try {
     if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Right-click 9-REMOVE-AFTER-WORKSHOP.bat and choose "Run as administrator".' }
-    # Records wait in the account of the student and are sent by the kiosk. After the removal nobody sends them.
-    $waiting = @(Get-CimInstance Win32_UserProfile -Filter 'Special = FALSE' | ForEach-Object { Get-ChildItem "$($_.LocalPath)\AppData\Local\LabControlStudentAgent\pending" -Recurse -File -Filter *.json -ErrorAction SilentlyContinue }).Count
-    if ($waiting) {
-        Write-Host "$waiting records of this PC are not sent yet. Connect the internet, sign in to Windows as the student and wait 2 minutes." -ForegroundColor Yellow
-        if (-not $NoQuestions -and (Read-Host 'To remove the kiosk without sending them, type REMOVE').Trim() -ne 'REMOVE') { Write-Host 'Nothing was removed.'; exit 1 }
-    }
-    # The watchdog first, or it would start the kiosk again.
+    # Records wait on the disk and are sent by the kiosk. After the removal nobody sends them. The older kiosk kept them in the accounts of the students.
+    $waiting = @(Get-ChildItem "$data\private\pending" -Recurse -File -Filter *.json -ErrorAction SilentlyContinue).Count
+    $older = @(Get-CimInstance Win32_UserProfile -Filter 'Special = FALSE' | ForEach-Object { Get-ChildItem "$($_.LocalPath)\AppData\Local\LabControlStudentAgent\pending" -Recurse -File -Filter *.json -ErrorAction SilentlyContinue }).Count
+    if ($waiting) { Write-Host "$waiting records of this PC are not sent yet. Connect the internet, wait 2 minutes and run this file again." -ForegroundColor Yellow }
+    if ($older) { Write-Host "$older records of an older kiosk wait in the accounts of students. Only the older kiosk can send them." -ForegroundColor Yellow }
+    if (($waiting -or $older) -and -not $NoQuestions -and (Read-Host 'To remove the kiosk without sending them, type REMOVE').Trim() -ne 'REMOVE') { Write-Host 'Nothing was removed.'; exit 1 }
+    # The watchdog first, or it would start the kiosk again. Then the service, and last what runs for the students.
     if (Get-ScheduledTask -TaskName WorkshopKioskWatch -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName WorkshopKioskWatch; Unregister-ScheduledTask -TaskName WorkshopKioskWatch -Confirm:$false; Start-Sleep 2 }
     if (Get-ScheduledTask -TaskName WorkshopKiosk -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName WorkshopKiosk -Confirm:$false }
-    Get-Process LabControlStudentAgent -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target\*" } | Stop-Process -Force; Start-Sleep 2
+    if (Get-Service LabControlKiosk -ErrorAction SilentlyContinue) { Stop-Service LabControlKiosk -Force -ErrorAction SilentlyContinue; & sc.exe delete LabControlKiosk | Out-Null }
+    Get-Process KioskService, LabControlStudentAgent, KioskSession -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target\*" } | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+    for ($i = 0; $i -lt 60 -and (Get-Service LabControlKiosk -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+    if (Get-Service LabControlKiosk -ErrorAction SilentlyContinue) { throw 'The service of the kiosk does not go away. Restart the PC and run this file again.' }
     # Task Manager back on, only for the accounts where the kiosk switched it off.
     foreach ($sid in @(Get-Content "$data\task-manager-off.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match '^S-1-5-21-[0-9-]+$|^S-1-12-1-[0-9-]+$' })) {
         $hive = $sid; $loaded = $false
