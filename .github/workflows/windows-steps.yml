@@ -61,7 +61,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -97,8 +97,12 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
         browser: [chrome, firefox]
+        mode: [visible]
+        include:
+          - {os: ubuntu-24.04, browser: chrome, mode: silent}
+          - {os: ubuntu-24.04, browser: firefox, mode: silent}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,7 +122,7 @@ jobs:
         run: |
           sudo apt-get install -y -qq --no-install-recommends openbox xdotool iptables x11-xserver-utils > /dev/null
           npm install --ignore-scripts --no-save --no-audit --no-fund puppeteer-core@24
-          sudo env CI=true JAVA_HOME="$JAVA_HOME_17_X64" PATH="$PATH" bash ci/ubuntu-class.sh "$RUNNER_TEMP/kit" ${{ matrix.browser }}
+          sudo env CI=true JAVA_HOME="$JAVA_HOME_17_X64" PATH="$PATH" bash ci/ubuntu-class.sh "$RUNNER_TEMP/kit" ${{ matrix.browser }} ${{ matrix.mode }}
   others:
     strategy:
       fail-fast: false

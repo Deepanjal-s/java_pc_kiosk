@@ -42,5 +42,5 @@ kiosk_on() { paths "^$app/runtime/bin/java" | grep -q .; }; within 60 kiosk_on; 
 echo '--- with the kiosk they are closed'
 while IFS='|' read -r what path how; do run "$how" < /dev/null; seen=no; for i in $(seq 400); do there "$path" && { seen=yes; break; }; sleep 0.05; done; sleep 12
     if [ "$what" = 'the Chrome of this PC' ]; then there "$path"; check $? "with the kiosk: $what stays open" "$(said)"; else [ $seen = yes ] && gone "$path"; check $? "with the kiosk: $what starts and is closed" "seen starting: $seen, left: $(paths "$path")"; fi; end "$path"; done <<< "$list"
-[ $failed = 0 ] || journalctl --no-pager -q _UID=$uid -n 40
+[ $failed = 0 ] || { journalctl --no-pager -q _UID=$uid -n 40; journalctl --no-pager -q -n 40 -u 'workshop-kiosk*'; }
 echo "$failed failed"; exit $failed
