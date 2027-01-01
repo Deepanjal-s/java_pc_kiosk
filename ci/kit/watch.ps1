@@ -1,6 +1,7 @@
 # Runs as SYSTEM, started by the task WorkshopKioskWatch. Makes no calls to the server.
-# Every 10 seconds, for each signed-in account: starts the kiosk again if it was ended, and keeps
-# Task Manager off if the account has no administrator rights. 9-REMOVE-AFTER-WORKSHOP.bat undoes both.
+# Every 10 seconds: starts the service of the kiosk if it was stopped. For each signed-in account: starts
+# the kiosk's part for the student again if it was ended, also in silent mode, and keeps Task Manager off
+# if the account has no administrator rights. 9-REMOVE-AFTER-WORKSHOP.bat undoes all of it.
 $Data = Join-Path $env:ProgramData 'LabControlStudentAgent'; $ErrorActionPreference = 'Stop'; $list = "$Data\task-manager-off.txt"; $missing = @{}; $seen = @{}
 Add-Type -Namespace Kiosk -Name Native -MemberDefinition @'
 [DllImport("wtsapi32.dll", SetLastError = true)] public static extern bool WTSQueryUserToken(uint session, out IntPtr token);
@@ -30,8 +31,9 @@ $service = New-Object -ComObject Schedule.Service; $service.Connect(); $end = [D
 while ([DateTime]::UtcNow -lt $end) {
     try {
         if ($end -gt [DateTime]::UtcNow.AddHours(1)) { break }   # the clock was set back
+        try { if ((Get-Service LabControlKiosk).Status -eq 'Stopped') { Start-Service LabControlKiosk } } catch { Set-Content 'C:\WorkshopKiosk\watch.log' "$([DateTime]::UtcNow) $_" }
         $all = @(Get-Process); $now = [DateTime]::UtcNow
-        $running = @($all | Where-Object { $_.ProcessName -eq 'LabControlStudentAgent' -and $_.Path -like 'C:\WorkshopKiosk\*' } | ForEach-Object { $_.SessionId })
+        $running = @($all | Where-Object { $_.ProcessName -eq 'KioskSession' -and $_.Path -like 'C:\WorkshopKiosk\*' } | ForEach-Object { $_.SessionId })
         foreach ($session in $all | ForEach-Object { $_.SessionId } | Where-Object { $_ -gt 0 } | Sort-Object -Unique) {
             $account = Get-Account $session
             if (-not $account) { $missing.Remove($session); $seen.Remove($session); continue }

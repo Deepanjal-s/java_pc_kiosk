@@ -1,12 +1,14 @@
 # Sets up one lab PC: installs the kiosk and registers the PC with its number. Run as administrator.
 # The kit holds no login. The key the PC makes for itself is never shown.
+# -Mode visible: students sign in to their class. -Mode silent -ClassCode 1A2B3C4D: no window, the PC itself is in that class.
+# Without them a second setup keeps what the PC has.
 # -Hide is only for our test: it treats Edge, or "Edge,Chrome", as not installed.
-param([string]$Number, [switch]$NoQuestions, [switch]$Thawed, [string]$Hide)
+param([string]$Number, [string]$Mode, [string]$ClassCode, [switch]$NoQuestions, [switch]$Thawed, [string]$Hide)
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot; $target = 'C:\WorkshopKiosk'; $data = Join-Path $env:ProgramData 'LabControlStudentAgent'
 function Stop-Setup($text) {
-    # The watchdog of an earlier setup goes on.
-    if (Get-ScheduledTask -TaskName WorkshopKioskWatch -ErrorAction SilentlyContinue) { Enable-ScheduledTask -TaskName WorkshopKioskWatch | Out-Null; Start-ScheduledTask -TaskName WorkshopKioskWatch }
+    # The watchdog of an earlier setup goes on. It also starts the service, if that is there.
+    if (Get-ScheduledTask -TaskName WorkshopKioskWatch -ErrorAction SilentlyContinue) { if ($task) { Register-ScheduledTask @task -Force | Out-Null }; Enable-ScheduledTask -TaskName WorkshopKioskWatch | Out-Null; Start-ScheduledTask -TaskName WorkshopKioskWatch }
     Write-Host "`nSTOP: $text" -ForegroundColor Red; exit 1
 }
 # The main version of a browser that is installed for all accounts, 0 if it is not there.
@@ -14,6 +16,16 @@ function Get-Version($name, $path) {
     if ($Hide -match $name) { return 0 }
     $found = @(${env:ProgramFiles(x86)}, $env:ProgramFiles | ForEach-Object { "$_\$path" } | Where-Object { Test-Path -LiteralPath $_ })
     if ($found) { (Get-Item -LiteralPath $found[0]).VersionInfo.FileMajorPart } else { 0 }
+}
+# Administrators and SYSTEM may do everything, others only what is named here.
+function Set-Rights($path, [string[]]$others = @()) {
+    & icacls.exe $path /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' @others | Out-Null
+    if ($LASTEXITCODE) { Stop-Setup "Could not set the access rights of $path." }
+}
+function Invoke-Kiosk {
+    $ErrorActionPreference = 'Continue'
+    $text = (& "$target\LabControlStudentAgent\LabControlStudentAgent.exe" @args 2>$null | Out-String).Trim()
+    [pscustomobject]@{ ok = $LASTEXITCODE -eq 0; text = $text }
 }
 try {
     if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Stop-Setup 'A rule of the school limits PowerShell on this PC. The kiosk cannot be set up here. Ask the school IT.' }
@@ -62,32 +74,60 @@ try {
     }
     if (-not $Number) { $Number = $current }
     if ($Number -notmatch '^[A-Za-z0-9]([A-Za-z0-9 _-]{0,28}[A-Za-z0-9])?$') { Stop-Setup 'Type the number of this PC, for example 2.' }
+    # Without the file the students sign in, as in the older kit.
+    $present = 'visible'; $presentCode = ''
+    foreach ($line in @(Get-Content "$data\mode.properties" -ErrorAction SilentlyContinue)) { if ($line -match '^MODE=(visible|silent)$') { $present = $Matches[1] } elseif ($line -match '^CLASS_CODE=([0-9A-F]{8})$') { $presentCode = $Matches[1] } }
+    if ($ClassCode -and -not $Mode) { $Mode = 'silent' }
+    if (-not $Mode -and -not $NoQuestions) {
+        $type = (Read-Host "How should the kiosk work on this PC? 1 = students sign in, 2 = silent, no sign-in (Enter keeps $(if ($present -eq 'silent') { 2 } else { 1 }))").Trim()
+        $Mode = switch ($type) { '' { $present } '1' { 'visible' } '2' { 'silent' } default { Stop-Setup 'Type 1 or 2. Nothing was changed.' } }
+    }
+    $Mode = if ($Mode) { $Mode.ToLowerInvariant() } else { $present }
+    if ($Mode -notin 'visible', 'silent') { Stop-Setup 'The mode is visible or silent. Nothing was changed.' }
+    if ($Mode -eq 'silent') {
+        if (-not $ClassCode -and -not $NoQuestions) { $ClassCode = Read-Host "Class code, 8 characters, for example 1A2B3C4D$(if ($presentCode) { ' (press Enter to keep the present one)' })" }
+        $ClassCode = ($ClassCode -replace '[\s\p{Pd}]', '').ToUpperInvariant()
+        if (-not $ClassCode) { $ClassCode = $presentCode }
+        if ($ClassCode -notmatch '^[0-9A-F]{8}$') { Stop-Setup 'The class code has 8 characters, only 0 to 9 and A to F, for example 1A2B3C4D. Nothing was changed.' }
+    }
     $old = "$data\supabase.local.properties"
     if ((Test-Path $old) -and -not (Test-Path "$data\workshop-kit.txt")) { Stop-Setup 'This PC already has kiosk settings that are not from this kit. Call Deepanjal.' }
+
+    # The older kiosk kept its records in the accounts of the students. The service does not look there.
+    if (Test-Path "$target\start.cmd") {
+        $waiting = @(Get-CimInstance Win32_UserProfile -Filter 'Special = FALSE' | ForEach-Object { Get-ChildItem "$($_.LocalPath)\AppData\Local\LabControlStudentAgent\pending" -Recurse -File -Filter *.json -ErrorAction SilentlyContinue }).Count
+        if ($waiting) {
+            Write-Host "$waiting records of the older kiosk are not sent yet, and the new kiosk will not send them. To send them first: stop here, connect the internet, sign in to Windows as the student and wait 2 minutes." -ForegroundColor Yellow
+            if (-not $NoQuestions -and (Read-Host 'To go on without sending them, type GO').Trim() -ne 'GO') { Stop-Setup 'Nothing was changed.' }
+        }
+    }
 
     Write-Host 'Copying the kiosk...'
     # A running kiosk is closed here. Pages not sent yet wait on the disk and are sent later.
     if (Get-ScheduledTask -TaskName WorkshopKioskWatch -ErrorAction SilentlyContinue) { Disable-ScheduledTask -TaskName WorkshopKioskWatch | Out-Null; Stop-ScheduledTask -TaskName WorkshopKioskWatch }
-    Get-Process LabControlStudentAgent -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target\*" } | Stop-Process -Force; Start-Sleep 2
+    if (Get-Service LabControlKiosk -ErrorAction SilentlyContinue) { Stop-Service LabControlKiosk -Force -ErrorAction SilentlyContinue; & sc.exe delete LabControlKiosk | Out-Null }
+    Get-Process KioskService, LabControlStudentAgent, KioskSession -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target\*" } | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
+    # Windows keeps a deleted service as long as some program still looks at it.
+    for ($i = 0; $i -lt 60 -and (Get-Service LabControlKiosk -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+    if (Get-Service LabControlKiosk -ErrorAction SilentlyContinue) { Stop-Setup 'The old service of the kiosk does not go away. Restart the PC, then run this file again.' }
     if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }
-    New-Item -ItemType Directory -Force $target, $data | Out-Null
+    foreach ($folder in $target, $data, "$data\private") { if ((Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue).Attributes -band [IO.FileAttributes]::ReparsePoint) { Stop-Setup "$folder is a link to another place. Call Deepanjal." } }
+    New-Item -ItemType Directory -Force $target, $data, "$data\private" | Out-Null
     Copy-Item "$kit\program\LabControlStudentAgent" $target -Recurse; Copy-Item "$kit\edge-extension" $target -Recurse; Copy-Item "$kit\scripts\watch.ps1" $target
     # A kit from a download carries a mark that makes Windows ask at every start. Only our own copy is cleaned.
     Get-ChildItem $target -Recurse -File | Unblock-File
-    # Students may read and start the kiosk, only administrators may change it.
-    foreach ($folder in $target, $data) { & icacls.exe $folder /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null; if ($LASTEXITCODE) { Stop-Setup "Could not set the access rights of $folder." } }
+    # Students may read and start the kiosk, only administrators may change it. In the data folder students see the names,
+    # but every file there is closed to them, also the PC's own key, until it is opened below. The older kit let them read all.
+    # Every account may make a folder in ProgramData. If a student made this one before, it must not stay theirs.
+    & icacls.exe $data /setowner '*S-1-5-32-544' /T /C /Q | Out-Null; & icacls.exe "$data\*" /reset /T /C /Q 2>$null | Out-Null
+    & icacls.exe $data /remove:g '*S-1-5-32-545' | Out-Null
+    Set-Rights $target '*S-1-5-32-545:(OI)(CI)RX'; Set-Rights $data '*S-1-5-32-545:RX'; Set-Rights "$data\private"
     Set-Content "$data\workshop-kit.txt" 'Set up by the workshop kit. 9-REMOVE-AFTER-WORKSHOP.bat removes this folder.'
     Copy-Item -LiteralPath $settings $old -Force
     if (-not (Test-Path "$data\pairing-code.txt")) {
         $bytes = New-Object byte[] 32; $random = [Security.Cryptography.RandomNumberGenerator]::Create(); $random.GetBytes($bytes); $random.Dispose()
         Set-Content "$data\pairing-code.txt" ([Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')) -NoNewline
     }
-    Set-Content "$target\start.cmd" -Encoding ascii @'
-@echo off
-tasklist /FO CSV /NH /FI "IMAGENAME eq LabControlStudentAgent.exe" /FI "USERNAME eq %USERNAME%" | find /I "LabControlStudentAgent.exe" >nul && (echo The kiosk is already running. Look near the clock, under the small arrow. & timeout /t 8 & exit /b)
-set /p KIOSK_BROWSER_TOKEN=<"%ProgramData%\LabControlStudentAgent\pairing-code.txt"
-start "" /D "%USERPROFILE%" "C:\WorkshopKiosk\LabControlStudentAgent\LabControlStudentAgent.exe" --student
-'@
     Set-Content "$target\copy-code.cmd" -Encoding ascii @'
 @echo off
 clip < "%ProgramData%\LabControlStudentAgent\pairing-code.txt"
@@ -95,13 +135,17 @@ echo The pairing code is copied. Paste it with Ctrl+V in the extension's options
 timeout /t 5
 '@
     $shell = New-Object -ComObject WScript.Shell; $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
-    foreach ($item in @('Workshop kiosk', 'start.cmd'), @('Copy pairing code', 'copy-code.cmd')) { $link = $shell.CreateShortcut("$desktop\$($item[0]).lnk"); $link.TargetPath = "$target\$($item[1])"; $link.WorkingDirectory = $target; $link.Save() }
+    function Add-Shortcut($name, $file) { $link = $shell.CreateShortcut("$desktop\$name.lnk"); $link.TargetPath = $file; $link.WorkingDirectory = $target; $link.Save() }
+    Add-Shortcut 'Copy pairing code' "$target\copy-code.cmd"
     # Closed on this PC as long as the kiosk runs, also before a student signs in. Never put the browser of this PC here.
     $closed = if ($browser -eq 'Edge') { 'chrome.exe' } else { 'msedge.exe' }
     Set-Content "$data\always-blocked.txt" $closed, 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'chromium.exe', 'arc.exe', 'ucbrowser.exe', 'duckduckgo.exe', 'waterfox.exe', 'librewolf.exe', 'maxthon.exe', 'avastbrowser.exe', 'avgbrowser.exe' -Encoding ascii
     Set-Content "$data\browser.txt" $browser -Encoding ascii
     # The rules of a class leave Chrome open here, or this PC would have no browser.
     if ($browser -eq 'Chrome') { Set-Content "$data\never-blocked.txt" 'chrome.exe' -Encoding ascii } else { Remove-Item "$data\never-blocked.txt" -ErrorAction SilentlyContinue }
+    foreach ($name in 'pairing-code.txt', 'always-blocked.txt', 'never-blocked.txt', 'browser.txt', 'workshop-kit.txt') {
+        if (Test-Path "$data\$name") { & icacls.exe "$data\$name" /grant '*S-1-5-32-545:R' | Out-Null; if ($LASTEXITCODE) { Stop-Setup "Could not set the access rights of $name." } }
+    }
     # If the PC used the other browser until now, that one gets its old values back, as in remove.ps1.
     $keys = @{ Edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; Chrome = 'HKLM:\SOFTWARE\Policies\Google\Chrome' }
     $policy = $keys[$other]; $before = "$data\$other-policies.txt"
@@ -119,20 +163,31 @@ timeout /t 5
     $wanted = if ($browser -eq 'Edge') { [ordered]@{ InPrivateModeAvailability = 1; BrowserGuestModeEnabled = 0; BrowserAddProfileEnabled = 0 } } else { [ordered]@{ IncognitoModeAvailability = 1; BrowserGuestModeEnabled = 0; BrowserAddPersonEnabled = 0 } }
     if (-not (Test-Path $before)) { Set-Content $before ($wanted.Keys | ForEach-Object { "$_=$((Get-ItemProperty $policy).$_)" }) -Encoding ascii }
     foreach ($name in $wanted.Keys) { Set-ItemProperty $policy $name $wanted[$name] -Type DWord }
-    Write-Host "Registering this PC as $Number..."
-    $ErrorActionPreference = 'Continue'
-    $answer = (& "$target\LabControlStudentAgent\LabControlStudentAgent.exe" --register $Number 2>$null | Out-String).Trim(); $code = $LASTEXITCODE
-    $ErrorActionPreference = 'Stop'
-    if ($code -ne 0) { Stop-Setup "The kiosk is installed, but the PC has no number yet. $answer`nThen run this file again." }
-    # Starts the kiosk at every sign-in of every account. Only an administrator can switch the task off.
+    # The service does all the work, as SYSTEM. If it ends, Windows starts it again after 5 seconds, every time.
+    # By hand only until the PC has its number: if the setup stops below, a new PC starts nothing by itself.
+    New-Service -Name LabControlKiosk -DisplayName 'Lab Control Kiosk' -Description 'The kiosk of this lab PC.' -BinaryPathName "`"$target\LabControlStudentAgent\KioskService.exe`"" -StartupType Manual | Out-Null
+    & sc.exe failure LabControlKiosk reset= 0 actions= restart/5000/restart/5000/restart/5000 | Out-Null; $bad = $LASTEXITCODE
+    & sc.exe failureflag LabControlKiosk 1 | Out-Null; if ($bad -or $LASTEXITCODE) { Stop-Setup 'Windows did not take the settings of the service.' }
+    # Starts the kiosk's part for the student at every sign-in of every account. Only an administrator can switch the task off.
     $task = @{
         TaskName  = 'WorkshopKiosk'
-        Action    = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\cmd.exe" -Argument "/c `"$target\start.cmd`""
+        Action    = New-ScheduledTaskAction -Execute "$target\LabControlStudentAgent\KioskSession.exe" -WorkingDirectory $target
         Trigger   = New-ScheduledTaskTrigger -AtLogOn
         Principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545'
         Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances Parallel -ExecutionTimeLimit ([TimeSpan]::Zero)
     }
+    Write-Host "Registering this PC as $Number..."
+    $answer = Invoke-Kiosk --register $Number
+    if (-not $answer.ok) { Stop-Setup "The kiosk is installed, but the PC has no number yet. $($answer.text)`nThen run this file again." }
+    if ($Mode -eq 'silent') {
+        $class = Invoke-Kiosk --check-class $ClassCode
+        if (-not $class.ok) { Stop-Setup "The kiosk is installed, but the class code was not accepted. $($class.text)`nThen run this file again." }
+    }
+    # Only now, so that a PC with a wrong code stays in the mode it had.
+    Set-Content "$data\mode.properties" $(if ($Mode -eq 'silent') { 'MODE=silent', "CLASS_CODE=$ClassCode" } else { 'MODE=visible' }) -Encoding ascii
+    if ($Mode -eq 'visible') { Add-Shortcut 'Workshop kiosk' "$target\LabControlStudentAgent\KioskSession.exe" } else { Remove-Item "$desktop\Workshop kiosk.lnk" -ErrorAction SilentlyContinue }
     Register-ScheduledTask @task -Force | Out-Null
+    Set-Service LabControlKiosk -StartupType Automatic; Start-Service LabControlKiosk
     # The watchdog. It runs as SYSTEM, so a student cannot end it. If it stops, Windows starts it again within a minute.
     $watch = @{
         TaskName  = 'WorkshopKioskWatch'
@@ -143,11 +198,13 @@ timeout /t 5
     }
     Register-ScheduledTask @watch -Force | Out-Null; Start-ScheduledTask -TaskName WorkshopKioskWatch
 } catch { Stop-Setup "$($_.Exception.Message) Take a photo of this window and call Deepanjal." }
-Write-Host "`nDONE. $answer School: $school." -ForegroundColor Green
+Write-Host "`nDONE. $($answer.text) School: $school." -ForegroundColor Green
 Write-Host 'Check it on the dashboard, under "Registered computers".'
 Write-Host "Date and time on this PC: $(Get-Date -Format 'dddd d MMMM yyyy, HH:mm'). Is it right?"
-Write-Host "From the next sign-in on, the kiosk starts by itself and closes $other, Firefox and other browsers, for every account, until it is removed."
+Write-Host "From now on the kiosk starts by itself and closes $other, Firefox and other browsers, for every account, until it is removed."
 Write-Host 'If somebody ends the kiosk, it comes back within a minute. Task Manager is off for accounts without administrator rights.'
 Write-Host "$browser opens no $(if ($browser -eq 'Edge') { 'InPrivate' } else { 'Incognito' }) and no guest windows until then."
 Write-Host "Next: step 3 on the guide ($browser)."
+if ($Mode -eq 'visible') { Write-Host 'Mode: students sign in. The kiosk shows its window after every sign-in to Windows.' }
+else { Write-Host "Mode: silent. Nothing is seen on the screen. $($class.text)`nPages are recorded only while the teacher has that class open." }
 exit 0
