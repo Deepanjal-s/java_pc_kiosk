@@ -58,6 +58,7 @@ $dir = Join-Path $env:RUNNER_TEMP 'school'; New-Item -ItemType Directory -Force 
 $srv = Start-Process "$bin\java.exe" -ArgumentList "`"$PSScriptRoot\FakeSchool.java`"", "`"$dir`"" -PassThru -RedirectStandardOutput "$dir\s1" -RedirectStandardError "$dir\s2"; for ($i = 0; $i -lt 80 -and -not (Select-String ready "$dir\s1" -Quiet); $i++) { Start-Sleep -Milliseconds 250 }
 $r = Setup '7'; Check ($r.code -eq 1 -and $r.text -match 'already registered from another computer' -and -not (Test-Path "$data\pc.properties")) 'a number of another computer is refused'
 $r = Setup '2'; Check ($r.code -eq 0 -and $r.text -match 'DONE. Registered. This is PC 2') 'setup works with only a number' $(if ($r.code) { $r.text }); $first = Pcs
+$owners = @($data, "$data\private", "$data\pc.properties" | ForEach-Object { (Get-Acl $_).GetOwner([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique); Check ($owners.Count -eq 1 -and $owners[0] -eq 'S-1-5-32-544') 'the data folder belongs to the administrators, not to the account that made it' "$owners"
 Check ((Mode) -ceq 'MODE=visible' -and $r.text -match 'Mode: students sign in') 'if nothing is said, the students sign in' (Mode)
 $w = Get-CimInstance Win32_Service -Filter "Name='LabControlKiosk'"; $q = "$(& sc.exe qfailure LabControlKiosk) $(& sc.exe qfailureflag LabControlKiosk)" -replace '\s+', ' '
 Check ($r.state -eq 'LocalSystem Auto Running' -and $w.ProcessId -and (Get-Process -Id $w.ProcessId).SessionId -eq 0) 'the setup starts the service: as LocalSystem, in session 0, automatic' $r.state

@@ -111,12 +111,15 @@ try {
     for ($i = 0; $i -lt 60 -and (Get-Service LabControlKiosk -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
     if (Get-Service LabControlKiosk -ErrorAction SilentlyContinue) { Stop-Setup 'The old service of the kiosk does not go away. Restart the PC, then run this file again.' }
     if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+    foreach ($folder in $target, $data, "$data\private") { if ((Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue).Attributes -band [IO.FileAttributes]::ReparsePoint) { Stop-Setup "$folder is a link to another place. Call Deepanjal." } }
     New-Item -ItemType Directory -Force $target, $data, "$data\private" | Out-Null
     Copy-Item "$kit\program\LabControlStudentAgent" $target -Recurse; Copy-Item "$kit\edge-extension" $target -Recurse; Copy-Item "$kit\scripts\watch.ps1" $target
     # A kit from a download carries a mark that makes Windows ask at every start. Only our own copy is cleaned.
     Get-ChildItem $target -Recurse -File | Unblock-File
     # Students may read and start the kiosk, only administrators may change it. In the data folder students see the names,
     # but every file there is closed to them, also the PC's own key, until it is opened below. The older kit let them read all.
+    # Every account may make a folder in ProgramData. If a student made this one before, it must not stay theirs.
+    & icacls.exe $data /setowner '*S-1-5-32-544' /T /C /Q | Out-Null; & icacls.exe "$data\*" /reset /T /C /Q 2>$null | Out-Null
     & icacls.exe $data /remove:g '*S-1-5-32-545' | Out-Null
     Set-Rights $target '*S-1-5-32-545:(OI)(CI)RX'; Set-Rights $data '*S-1-5-32-545:RX'; Set-Rights "$data\private"
     Set-Content "$data\workshop-kit.txt" 'Set up by the workshop kit. 9-REMOVE-AFTER-WORKSHOP.bat removes this folder.'
