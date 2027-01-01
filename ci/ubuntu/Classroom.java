@@ -23,7 +23,7 @@ class Classroom { static String pcKey = "", pcNumber = "", password = ""; static
           if (!pc) out = "{\"error\":\"This PC is not registered.\"}"; else if (!f(b, "p_class").equals("1A2B3C4D")) out = "{\"error\":\"This class code is not right.\"}";
           else if (wait || !b.matches("(?s).*\"p_join\"\\s*:\\s*true.*")) out = "{\"waiting\":" + wait + ",\"class_name\":\"8 A\"}";
           else { add(dir.resolve("joined.txt"), name); out = "{\"student_session\":\"s" + ++joins + "\",\"class_code\":\"c1\",\"class_name\":\"8 A\",\"name\":\"" + name + "\",\"admission_number\":\"" + name + "\"}"; } }
-        case "kiosk_heartbeat" -> out = "{\"active\":" + !Files.exists(dir.resolve("class-over")) + ",\"version\":1,\"mode\":\"BLOCKLIST\",\"blocked\":[\"chrome.exe\",\"firefox.exe\",\"msedge.exe\"],\"lease_seconds\":300}";
+        case "kiosk_heartbeat" -> out = "{\"active\":" + !Files.exists(dir.resolve("class-over")) + ",\"version\":1,\"mode\":\"BLOCKLIST\",\"blocked\":[\"chrome.exe\",\"firefox.exe\"" + (Files.exists(dir.resolve("edge-allowed")) ? "" : ",\"msedge.exe\"") + "],\"lease_seconds\":300}";
         case "kiosk_device_website_rules" -> out = "[{\"domain\":\"blocked.test\",\"blocked\":true}]";
         case "record_kiosk_events" -> { if (pc) add(dir.resolve("events.txt"), b); else code = 401; }
         default -> { } } } } catch (Exception e) { code = 500; System.err.println(e); }

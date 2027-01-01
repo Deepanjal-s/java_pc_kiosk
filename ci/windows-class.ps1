@@ -25,7 +25,7 @@ function Setup([string[]]$more) {
 function Kiosk { @(Get-Process $exe -ErrorAction SilentlyContinue) }
 function Records { @(Get-Content "$dir\events.txt" -ErrorAction SilentlyContinue | ForEach-Object { ($_ | ConvertFrom-Json).p_events } | ForEach-Object { $_.fields | Add-Member kind $_.kind -PassThru -Force }) }
 function Page($url, $who) { @(Records | Where-Object { $_.kind -eq 'usage' -and $_.page_url -eq $url -and $_.student_id -eq $who -and $_.class_code -eq 'c1' }).Count }
-function Order($what, $url = '') { try { (Invoke-WebRequest "http://127.0.0.1:9333/$what`?u=$([uri]::EscapeDataString($url))" -UseBasicParsing -TimeoutSec 40).Content } catch { '' } }
+function Order($what, $url = '') { try { $c = (Invoke-WebRequest "http://127.0.0.1:9333/$what`?u=$([uri]::EscapeDataString($url))" -UseBasicParsing -TimeoutSec 40).Content; if ($c -is [byte[]]) { [Text.Encoding]::UTF8.GetString($c) } else { "$c" } } catch { '' } }
 function Visit($url) { Order go $url | Out-Null; Start-Sleep 3 }
 function Ask($path, $body) { $h = @{ Authorization = "Bearer $((Get-Content "$data\pairing-code.txt" -Raw).Trim())" }; try { if ($body) { Invoke-RestMethod "http://127.0.0.1:48731/kiosk/$path" -Method Post -Headers $h -Body $body -TimeoutSec 60 } else { Invoke-RestMethod "http://127.0.0.1:48731/kiosk/$path" -Headers $h -TimeoutSec 10 } } catch { $null } }
 function Waiting($text) { @(Get-ChildItem "$data\private\pending" -Recurse -Filter *.json -ErrorAction SilentlyContinue | Where-Object { Select-String -LiteralPath $_.FullName -SimpleMatch $text -Quiet }).Count }
@@ -34,6 +34,8 @@ Add-Type -Namespace T -Name N -MemberDefinition '[DllImport("ntdll.dll")] public
 
 Write-Host '--- silent'
 New-Item "$dir\class-not-started" | Out-Null
+# On a PC with Edge the teacher keeps msedge.exe allowed, as the guide says. Chrome is protected by the setup.
+if ($browser -eq 'Edge') { New-Item "$dir\edge-allowed" | Out-Null }
 $r = Setup '-Mode', 'silent', '-ClassCode', '1a2b-3c4d'; Check ($r.code -eq 0 -and $r.text -match 'Mode: silent') 'the setup in silent mode' $r.text
 $env:KIOSK_EXTENSION = 'C:\WorkshopKiosk\edge-extension'; $env:KIOSK_CODE = "$data\pairing-code.txt"; $env:KIOSK_BROWSER = if ($browser -eq 'Edge') { "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" } else { "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" }
 $web = Start-Process node -ArgumentList '-e', '"require(''http'').createServer((q,s)=>{s.setHeader(''content-type'',''text/html'');s.end(''<title>Offline page</title>ok'')}).listen(8098,''127.0.0.1'')"' -PassThru
